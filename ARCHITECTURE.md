@@ -1,246 +1,371 @@
-# 系統架構與工程規範 (ARCHITECTURE.md)
+# 萬應室｜系統架構說明（ARCHITECTURE.md）
 
-## 1. 核心技術棧
-- **框架：** Next.js (App Router，預設使用 React Server Components)
-- **語言：** TypeScript (Strict Mode，嚴格型別檢查，嚴禁 `any`，全面搭配 Zod 驗證)
-- **樣式與 UI：** Tailwind CSS、shadcn/ui (基於 Radix UI 原語)、CSS 變數主題 (Design Tokens)
-- **後端與資料庫：** Supabase (Authentication、PostgreSQL、Realtime、Storage)
-- **AI 驅動引擎：** Vercel AI SDK (於伺服器端執行 Tool Calling 結構化排程)
-- **測試框架：** Vitest (單元/邏輯測試)、Playwright (端對端 E2E 測試)
+> 本文件以目前專案程式碼為準，描述已存在的路由、模組、資料流與部署前提。未在程式碼中實作或未能由此 repository 驗證的功能，不視為已完成規格。
 
----
+## 1. 系統概述
 
-## 2. 目錄結構與職責分工
+**萬應室（Room of Requirement）** 是以個人行事曆為核心，延伸小組行程共享與 AI 管家排程的 Next.js Web 應用程式。
+
+目前系統由以下部分組成：
+
+1. **身分驗證**：透過 Supabase Auth 提供 Email／密碼註冊、登入與登出。
+2. **個人行事曆**：提供週曆、月曆、行程新增／編輯／刪除、類別管理與時間衝突檢查。
+3. **小組協作**：建立及加入小組、共享小組行程、成員忙碌狀態遮罩、成員色彩與共同空檔檢視。
+4. **AI 管家**：在主畫面透過本機程式中的 MCP Server 分析使用者意圖，呼叫排程工具並產生待確認提案。
+5. **MCP 擴充層**：提供內建 MCP JSON-RPC 端點、示範 MCP Server、外部 MCP HTTP／SSE 呼叫模組，以及獨立的 Gemini Tool Calling API。
+6. **使用者偏好**：提供中／英文切換、四種主題，以及可自訂的 AI 管家人設。
+
+### 1.1 重要實作界線
+
+| 項目 | 目前程式狀態 |
+|---|---|
+| 主畫面 AI 管家 | 使用 `runButlerWithMcp()`，在瀏覽器端透過 `InProcessMcpTransport` 呼叫內建 MCP 工具；排程解析主要由專案自己的規則式程式完成。 |
+| Gemini AI API | `POST /api/ai/butler` 已存在，使用 Gemini 2.5 Flash 與 Function Calling；目前 `app/page.tsx` 沒有呼叫此端點。 |
+| 外部 MCP | HTTP／SSE 傳輸、代理 API、設定儲存模組與 `McpHubView` 元件已存在；但 `McpHubView` 尚未掛載到目前主畫面，主畫面 AI 對話也未串接外部伺服器設定。 |
+| 小組同步 | 小組行程存於 Supabase；成員忙碌狀態切換視窗焦點時及每 30 秒重新讀取，不是 Supabase Realtime 即時訂閱。 |
+| 資料庫結構 | Repository 只有 `mcp_servers` migration；行程、小組與相關 RPC 的完整 schema／migration 未包含在本專案中。 |
+
+## 2. 技術棧
+
+| 類別 | 實際使用技術 | 用途 |
+|---|---|---|
+| Web 框架 | Next.js 16.4.6、App Router | 頁面路由與 Route Handler。 |
+| UI | React 19.3.0 | 主畫面互動與 Client Components。 |
+| 語言 | TypeScript 5 | 前端、領域邏輯與 API 型別。 |
+| 樣式 | Tailwind CSS 4、`app/globals.css` | 全域樣式、CSS 變數、主題與頁面版型。 |
+| 身分驗證／資料庫 | Supabase Auth、`@supabase/ssr`、`@supabase/supabase-js` | 使用瀏覽器端 Supabase Client 存取 Auth 與資料表。 |
+| AI API | Gemini 2.5 Flash（直接呼叫 Google Generative Language API） | 提供獨立的伺服器端 Function Calling 流程。 |
+| 工具協定 | 專案內自建 MCP Server／Client、JSON-RPC 2.0 | 內建排程工具的探索與呼叫。 |
+| 單元測試 | Vitest 4.1 | 日期、排程、隱私、讀書計畫與 MCP 邏輯測試。 |
+| E2E 測試 | Playwright 1.65 | 登入、行事曆、AI 提案及小組流程測試。 |
+| 程式碼檢查 | ESLint 9、`eslint-config-next` | 靜態程式碼檢查。 |
+
+### 2.1 未使用或尚未採用的技術
+
+目前程式沒有使用下列原架構文件曾提到的工具或層：
+
+- 未使用 shadcn/ui 或 Radix UI 元件套件。
+- 未使用 Zod 作為全專案資料驗證方案。
+- 未使用 Vercel AI SDK；Gemini API 由 `fetch()` 直接呼叫。
+- 未建立獨立的 Supabase Server Client 模組；主要資料操作由瀏覽器端 Client 執行。
+- 未建立 `app/(dashboard)`、`components/ui`、`types/database.types.ts`、`lib/api` 等原文件描述的目錄。
+
+## 3. 專案目錄與模組責任
 
 ```text
-├── app/                            # App Router (路由、版型、Server Components)
-│   ├── (auth)/                     # 路由群組：驗證相關流程 (登入/註冊)
-│   ├── (dashboard)/                # 路由群組：需登入的主要應用畫面
-│   │   ├── calendar/               # 個人行程規劃 (學習、工作、娛樂、自訂類別)
-│   │   ├── groups/                 # 小組模式 (小組清單、成員空檔檢視、共享行程)
-│   │   └── settings/               # 個人偏好設定與自訂類別管理
-│   ├── api/                        # Route Handlers (伺服器端 API 端點)
-│   │   ├── events/                 # 個人行程 CRUD（領域 A）
-│   │   ├── categories/             # 類別 CRUD（領域 A）
-│   │   ├── ai/schedule/            # AI 管家自然語言排程與 Function Calling 端點（領域 A）
-│   │   └── groups/                 # 小組、邀請、共享行程、空檔 API（領域 B）
-│   ├── layout.tsx                  # 全域根版型 (佈景主題與 Provider)
-│   └── globals.css                 # 全域樣式與 Tailwind CSS 變數 (Design Tokens)
+.
+├── app/
+│   ├── (auth)/
+│   │   ├── auth-form.tsx             # 共用註冊／登入表單
+│   │   ├── login/page.tsx            # 登入頁
+│   │   └── register/page.tsx         # 註冊頁
+│   ├── api/
+│   │   ├── ai/butler/route.ts        # Gemini AI 管家 API
+│   │   └── mcp/
+│   │       ├── route.ts              # 內建 MCP JSON-RPC API
+│   │       ├── demo/route.ts         # 示範 MCP Server
+│   │       └── proxy/route.ts        # 外部 MCP HTTP／SSE 代理
+│   ├── globals.css                  # 全站樣式、主題變數與 RWD
+│   ├── layout.tsx                   # 根版型與 metadata
+│   └── page.tsx                     # 主要應用畫面與大部分互動狀態
 ├── components/
-│   ├── ui/                         # shadcn/ui 底層元件 (透過 CLI 安裝，純樣式原語)
-│   ├── common/                     # 全站共用元件 (如 Header、Sidebar、UserAvatar)
-│   └── features/                   # 依領域劃分的複合功能元件
-│       ├── calendar/               # 行事曆視圖與行程展示元件（領域 A）
-│       ├── groups/                 # 小組協作、成員清單與忙碌矩陣元件（領域 B）
-│       ├── ai-assistant/           # AI 管家對話面板與排程提案卡片（領域 A）
-│       └── categories/             # 類別標籤與色彩選擇元件（領域 A）
+│   ├── common/
+│   │   ├── logout-button.tsx        # 登出
+│   │   └── theme-toggle.tsx         # 四種主題切換
+│   └── features/
+│       ├── ai-assistant/
+│       │   └── mcp-tool-cards.tsx   # MCP 工具執行紀錄卡片
+│       ├── groups/
+│       │   ├── common-availability-matrix.tsx # 小組共同空檔矩陣
+│       │   └── delete-group-button.tsx        # 刪除／退出小組
+│       └── mcp/
+│           └── mcp-hub-view.tsx     # 外部 MCP 管理介面元件（目前未掛載）
 ├── lib/
-│   ├── supabase/
-│   │   ├── client.ts               # Supabase Client SDK 初始化 (僅限瀏覽器端)
-│   │   ├── server.ts               # Supabase Server SDK 初始化 (僅限伺服器端)
-│   │   └── middleware.ts           # Session 更新與路由守衛中介邏輯
-│   ├── schedules/                  # 行程管理商業邏輯與衝突檢測演算法（領域 A）
-│   ├── groups/                     # 小組協作邏輯與隱私遮罩 (Busy-Matrix) 處理（領域 B）
-│   ├── ai/                         # AI 管家 Prompt 與 Tool 定義（領域 A）
-│   ├── api/                        # 共用 API 回應 Envelope 與錯誤碼（合約守門員維護）
-│   └── utils.ts                    # 全域工具函式 (如 cn() class 合併器)
-├── types/
-│   ├── database.types.ts           # Supabase CLI 自動生成之資料庫型別
-│   ├── schedule.ts                 # 行程與重複規則領域型別
-│   ├── group.ts                    # 小組與權限領域型別
-│   └── ai.ts                       # AI 排程提案與對話狀態型別
+│   ├── ai-butler-agent.ts           # 意圖判斷、MCP 工具選擇與回覆組合
+│   ├── ai-butler.ts                # 自然語言排程解析與刪除候選搜尋
+│   ├── ai-gemini.ts                # Gemini Function Calling 多輪流程
+│   ├── ai-persona.ts               # AI 人設資料與回覆格式
+│   ├── ai-scheduling.ts             # 日期、時長、空檔與排程需求解析
+│   ├── calendar.ts                  # 週／月日期計算
+│   ├── groups.ts                    # 小組名稱驗證
+│   ├── i18n.ts                      # 中／英文語系與日期文字
+│   ├── invite.ts                    # 小組邀請碼暫存與連結處理
+│   ├── schedules.ts                 # 時間區間、衝突、空檔與隱私純函式
+│   ├── study-plan.ts                # 考試倒數讀書計畫與策略規則
+│   ├── mcp/
+│   │   ├── client.ts                # MCP Client 與傳輸介面
+│   │   ├── external.ts              # 外部 MCP HTTP／SSE 連線
+│   │   ├── server.ts                # MCP Server 與 JSON-RPC 處理
+│   │   ├── storage.ts               # 外部 MCP 設定的 Supabase／localStorage 儲存
+│   │   ├── tools.ts                 # 內建 MCP 工具註冊
+│   │   └── types.ts                 # MCP 型別
+│   └── supabase/
+│       ├── client.ts                # Supabase Browser Client
+│       └── config.ts                # Supabase URL 與 publishable key
 ├── supabase/
-│   ├── migrations/                 # 資料庫 DDL 與 RLS 遷移腳本
-│   └── seed.sql                    # 開發測試初始資料
+│   └── migrations/
+│       └── 20261210_mcp_servers.sql # 外部 MCP 設定資料表與 RLS
 ├── tests/
-│   ├── unit/                       # Vitest 單元測試 (衝突演算法、隱私遮罩運算)
-│   └── e2e/                        # Playwright 瀏覽器端對端測試 (排程、小組共享)
-└── middleware.ts                   # Next.js 全域身分驗證與路由保護
+│   ├── e2e/                         # Playwright 測試
+│   └── unit/                        # Vitest 測試
+├── proxy.ts                         # 頁面路由的 Supabase Session 檢查
+├── package.json
+├── playwright.config.ts
+└── vitest.config.mts
 ```
 
-### 架構核心原則：
-1. **元件展示純粹化 (Presentational Purity)：** `components/` 內的元件只負責渲染 UI，嚴禁在元件內部直接呼叫資料庫查詢或複雜商業邏輯；資料與操作需透過 props 或 `lib/` 封裝的 hook/函式傳入。
-2. **Server vs. Client Components 邊界：** 預設採用 React Server Components。只有需要使用 React Hooks (`useState`、`useEffect`) 或瀏覽器事件監聽（如日曆拖曳、即時對話）時，才在檔案頂端宣告 `'use client'`。
-3. **AI 排程安全確認機制：** AI 管家僅能透過 Tool Calling 產出排程「提案 (Proposal)」，必須經由使用者在前端檢視並點擊「確認」後，方可寫入資料庫變更行程。
-4. **小組隱私遮罩原則：** 在小組模式檢視成員空閒時間時，成員非小組公開的個人行程必須在 Service 層或資料庫層被抹除細節，僅保留「忙碌中 (Busy)」區塊以維護隱私。
+**主畫面集中式實作：** 目前行事曆、表單、對話面板、AI 提案與小組模式的大部分流程集中在 `app/page.tsx`。`lib/` 負責抽離日期計算、排程規則、AI 解析、人設與 MCP 等可重用邏輯；這不是完整的 Domain-Driven Design，也沒有每個領域獨立的 API／Service／Repository 層。
 
----
+## 4. 應用程式執行流程
 
-## 3. Supabase 架構與 SDK 嚴格隔離
+### 4.1 頁面與登入流程
 
-- **Client SDK (`lib/supabase/client.ts`)：**
-  - 使用套件：`@supabase/ssr` 之 `createBrowserClient`。
-  - 適用範圍：Client Components、瀏覽器自訂 Hooks (`useSchedules`、即時訂閱)。
-  - 環境變數：僅能取用 `NEXT_PUBLIC_SUPABASE_URL` 與 `NEXT_PUBLIC_SUPABASE_ANON_KEY`。
-- **Server SDK (`lib/supabase/server.ts`)：**
-  - 使用套件：`@supabase/ssr` 之 `createServerClient` (搭配 Next.js `cookies()`)。
-  - 適用範圍：Server Actions (`app/actions/*`)、Route Handlers (`app/api/*`)、Server Components。
-  - **安全紅線：** 嚴禁將 `SUPABASE_SERVICE_ROLE_KEY` 引入 Client Components 或公開模組，防止管理員私鑰洩漏。
-- **資料轉換與強型別：**
-  - 資料庫操作均透過 `types/database.types.ts` 保持嚴格型別校驗。
-  - 所有資料表必須啟用 Row-Level Security (RLS)，確保跨使用者與小組資料的安全隔離。
-
----
-
-## 4. UI 與設計系統規範
-- **Design Tokens：** 顏色、間距、圓角必須使用 `globals.css` 定義的 CSS 變數（如 `bg-background`、`text-foreground`、`border-border`）。
-- **Class 合併：** 所有條件式 class 合併必須使用 `@/lib/utils` 的 `cn()`。
-- **元件新增：** 優先使用現有 `@/components/ui/*` 元件；若需新元件，統一透過終端機執行 `npx shadcn@latest add <component-name>`。
-- **類別色彩規範：** 預設類別具備語意化樣式（學習為藍色系、工作為琥珀色系、娛樂為綠色系），自訂類別則統一綁定標準 HSL 變數確保在深淺主題下對比度正常。
-
----
-
-## 5. 測試與驗收標準
-每次程式碼變更都必須新增或更新相關單元測試與端對端測試，並在回報完成前執行兩種測試。所有 Pull Request 在合併前也必須通過以下驗證；若必要測試因指令、依賴套件或環境問題無法執行，必須明確回報阻礙，不得宣稱測試通過。
-1. **單元測試 (Vitest)：**
-   - 指令：`npm run test:unit`
-   - 範圍：`lib/` 中的排程衝突檢測演算法、隱私遮罩過濾器、時區轉換與工具函式。
-2. **端對端測試 (Playwright)：**
-   - 指令：`npx playwright test`
-   - 範圍：核心使用者路徑（身分驗證、向 AI 管家下達排程指令、開啟小組模式檢視共享行程）。
-3. **安全規則驗證：**
-   - 指令：`npm run test:db`
-   - 範圍：驗證 Supabase RLS 策略，確保使用者無法越權讀寫其他使用者的私有行程或未加入之小組資料。
-4. **測試與驗收條件對應（AC 追溯）：**
-   - 每個測試案例名稱必須以 `AC-{Story編號}-{流水號}` 開頭（例如 `AC-1.1-2`），且能對應 `User Story.md` 中的一條驗收條件，不得有無對應的多餘測試，也不得有未被測試的 AC。
-   - 嚴禁 `assert True`、`expect(x).toBeDefined()` 這類不驗證實質結果的斷言；成功情境必須斷言資料庫或回傳物件的實際數值，失敗情境必須斷言具體的 HTTP 狀態碼與錯誤碼。
-   - 嚴禁為了讓 CI 通過而使用 `test.skip`、註解測試或吞掉例外。
-
----
-
-## 6. 在地化與繁體中文（台灣）用語規範
-專案中所有使用者可見文字（按鈕、提示、表單驗證、彈窗訊息、Toast、AI 管家回應）一律強制使用**繁體中文（台灣慣用詞）**。嚴禁使用簡體中文轉譯或中國大陸用語。
-
-### 用語對照表：
-
-| 台灣習慣用語 (必須使用) | 禁止使用之用語 (避免出現) |
-| :--- | :--- |
-| **使用者 / 會員** | 用戶 |
-| **登入 / 登出** | 登錄 / 退出 |
-| **設定** | 設置 |
-| **專案** | 項目 |
-| **預設** | 默認 |
-| **支援** | 支持 |
-| **資訊** | 信息 |
-| **上傳 / 下載** | 上載 / 下載 |
-| **連結** | 鏈接 |
-| **建立** | 創建 |
-| **確認 / 送出** | 提交 / 確定 |
-| **行程 / 排程** | 日程 / 事件 |
-| **類別** | 分類 / 標籤 |
-| **小組模式** | 團隊模式 / 群組模式 |
-| **AI 管家** | 智能助理 / 機器人 |
-| **空閒時間 / 空檔** | 閒置時間 |
-| **時間衝突** | 時間撞期 |
-| **彈跳視窗 / 對話框** | 彈窗 / 浮窗 |
-| **程式 / 軟體** | 程序 / 軟件 |
-| **重新整理** | 刷新 |
-
----
-
-## 7. 領域邊界與分工（Domain Boundaries）
-
-專案切成兩個垂直領域，兩位「領域全端協作者」各負責一個，從 UI、API 到資料庫一條龍。
-
-### 7.1 領域劃分
-
-| 項目 | 領域 A：個人排程 | 領域 B：小組協作 |
-| --- | --- | --- |
-| 負責 User Story | 1.1～1.4、2.1～2.3 | 3.1～3.3、4.1～4.3 |
-| 擁有的資料表 | `categories`、`events` | `groups`、`group_members`、`group_invites`、`group_events` |
-| 擁有的目錄 | `components/features/calendar`、`categories`、`ai-assistant`；`lib/schedules`、`lib/ai`；`app/api/events`、`categories`、`ai` | `components/features/groups`；`lib/groups`；`app/api/groups` |
-| 一句話 | 一個人的行事曆與 AI 管家 | 一群人的共享行程與隱私 |
-
-### 7.2 MVP 範圍（第一輪只做這些，其餘待 MVP 全綠後再排入）
-
-- **領域 A：** 1.1、1.2、1.3、2.1、2.3
-- **領域 B：** 3.1、3.2、3.3、4.1
-- **暫緩：** 1.4、2.2、4.2、4.3
-
-新增任何 MVP 以外的功能，需由「產品與規格設計師」同意並更新 `User Story.md` 後才能開發。
-
-### 7.3 跨領域規則（違反者 PR 一律退件）
-
-1. **嚴禁跨領域直接讀寫對方的資料表。** 領域 B 不得查詢 `events`，領域 A 不得查詢 `groups` 相關資料表。
-2. **跨領域資料只能透過 7.4 列出的官方出口取得。**
-3. **隱私遮罩在出口處完成。** 領域 B 永遠拿不到其他成員私有行程的標題、類別與備註。
-4. **每個領域的資料表都必須啟用 RLS，** 並有對應的 `npm run test:db` 測試。
-5. **共用的 `lib/api/`（回應 Envelope 與錯誤碼）只有「脈絡架構與合約守門員」能修改。**
-
-### 7.4 跨領域官方出口（領域 A 提供給領域 B）
-
-| 函式 | 位置 | 說明 |
-| --- | --- | --- |
-| `getMemberBusyBlocks(userIds, range)` | `lib/schedules/busy.ts` | 回傳指定成員在時間範圍內的忙碌時段 `{ userId, startAt, endAt, isMasked, title?, categoryId? }`。私有行程只回傳時間，`title` 與 `categoryId` 一律不出現；小組公開行程可帶完整資訊；呼叫者查自己時不遮罩。 |
-| `findFreeSlots(busyBlocks, durationMinutes, range)` | `lib/schedules/freeSlots.ts` | 純計算函式（不碰資料庫），輸入忙碌時段，輸出符合時長的空檔。供 4.2、4.3 使用。 |
-
-領域 B 呼叫 `getMemberBusyBlocks` 前，必須先驗證呼叫者與 `userIds` 都是同一小組成員（成員資料屬於領域 B）。
-
----
-
-## 8. API 合約（Contract-First）
-
-### 8.1 共用回應格式（Envelope）
-
-所有 API 一律回傳以下格式，由 `lib/api/response.ts` 提供 `ok()` 與 `fail()` 輔助函式，禁止各自手寫：
-
-```ts
-// 成功
-{ "success": true, "data": <T> }
-
-// 失敗
-{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "結束時間必須晚於開始時間" } }
+```mermaid
+flowchart TD
+    A[使用者開啟網站] --> B[proxy.ts 檢查 Supabase Session]
+    B -->|未登入| C[導向 /login]
+    B -->|已登入| D[app/page.tsx 主畫面]
+    C --> E[auth-form.tsx]
+    E -->|註冊| F[Supabase Auth signUp]
+    E -->|登入| G[Supabase Auth signInWithPassword]
+    G --> D
+    D --> H[讀取個人類別與行程]
+    D --> I[讀取小組與共享行程]
+    H --> J[行事曆 UI]
+    I --> J
 ```
 
-- `message` 為使用者可見文字，必須符合第 6 節台灣用語。
-- 時間欄位一律使用 ISO 8601 UTC 字串（例如 `2026-11-18T06:00:00.000Z`），畫面顯示時才轉為當地時區。
-- 所有請求內容與回應內容都必須有 Zod schema，定義於 `types/`。
+- `proxy.ts` 透過 `createServerClient()` 讀取 Cookie，先呼叫 `auth.getClaims()`，驗證失敗時再以 `auth.getUser()` 查證。
+- 未登入者造訪一般頁面會被導向 `/login`；已登入者造訪 `/login` 或 `/register` 會被導向 `/`。
+- Proxy matcher 排除所有 `/api` 路徑，因此 API Route Handler 不會自動受到此頁面守衛保護。
+- 註冊透過 Supabase Auth `signUp()`；成功後程式先執行本機 `signOut()`，再導回登入頁。是否需要 Email Confirmation 取決於 Supabase 專案設定。
+- 登入使用 `signInWithPassword()`。登出按鈕使用 `signOut({ scope: "local" })`。
 
-### 8.2 錯誤碼
+### 4.2 主畫面資料載入
 
-| HTTP | 錯誤碼 | 使用情境 |
-| --- | --- | --- |
-| 400 | `VALIDATION_ERROR` | 輸入無效值（空白、格式錯誤、時間順序錯誤、時長無效） |
-| 401 | `UNAUTHENTICATED` | 未登入 |
-| 403 | `FORBIDDEN` | 已登入但權限不足 |
-| 404 | `NOT_FOUND` | 找不到資源 |
-| 409 | `CONFLICT` | 時間衝突或重複操作 |
+登入後，`app/page.tsx` 會以瀏覽器端 Supabase Client 執行下列流程：
 
-### 8.3 領域 A 端點
+1. 取得目前登入者資料與 `user.id`。
+2. 讀取該使用者的 `categories`；若尚無資料，嘗試建立「學習／工作／娛樂」預設類別。
+3. 依 `owner_id` 讀取 `events`，並將時間轉換成畫面使用的日期與小時數。
+4. 若網址含待加入的小組邀請碼，呼叫 `join_group_by_invite`。
+5. 呼叫 `get_my_groups` 取得小組及成員資料。
+6. 讀取 `app_group_events`，加入共享行程清單。
+7. 切換至小組模式時，讀取 `app_group_busy`、`app_member_colors` 與 `get_my_group_busy_sharing`。
 
-| 方法與路徑 | 用途 | 對應 AC |
-| --- | --- | --- |
-| `GET /api/events?from=&to=&categoryIds=` | 查詢個人行程（可依類別篩選） | AC-1.2-1、1.2-4、1.2-5 |
-| `POST /api/events` | 建立行程 | AC-1.2-1、1.2-2、1.2-3 |
-| `PATCH /api/events/:id` | 修改行程（含時間、是否小組公開） | AC-1.4-x（暫緩）、AC-1.2-5 |
-| `GET /api/categories` | 查詢預設與自訂類別 | AC-1.3-1 |
-| `POST /api/categories` | 新增自訂類別 | AC-1.3-1～1.3-4 |
-| `POST /api/ai/schedule` | 送出自然語言指令，回傳提案（不寫入） | AC-2.1-1～2.1-5 |
-| `POST /api/ai/schedule/confirm` | 確認提案並寫入，需具冪等性 | AC-2.3-1～2.3-4 |
+資料庫讀取／寫入成功後，前端會同步更新 React state，讓畫面立即反映本次操作結果。
 
-### 8.4 領域 B 端點
+### 4.3 行事曆與時間處理
 
-| 方法與路徑 | 用途 | 對應 AC |
-| --- | --- | --- |
-| `POST /api/groups` | 建立小組並產生邀請連結 | AC-3.1-1、3.1-2 |
-| `GET /api/groups` | 查詢自己加入的小組 | AC-3.2-1、3.2-2 |
-| `POST /api/groups/join` | 以邀請碼加入小組 | AC-3.1-1、3.1-3、3.1-4、3.1-5 |
-| `GET /api/groups/:id/events` | 查詢小組日曆（含遮罩後的成員忙碌時段） | AC-3.2-1、3.2-3、4.1-1～4.1-4 |
-| `POST /api/groups/:id/events` | 新增小組共享行程 | AC-3.3-1～3.3-3 |
+- `lib/calendar.ts` 提供週曆及月曆日期陣列、週起始日與前後月份／週切換。
+- 週曆以星期一作為一週起始日；月曆會補齊前後月份日期，使格線完整。
+- 週曆主要顯示 06:00 至 24:00；月曆每格最多顯示三筆行程，其餘以筆數提示。
+- 畫面提供週／月切換、前後移動、回到今天，以及手勢切換日期區間。
+- 時間區間以數值小時表示，例如 `13.5` 代表 13:30；資料庫寫入時轉為 ISO 日期時間字串。
+- 介面標示 `GMT+8`。時間轉換使用 JavaScript `Date`，實際本地顯示會受到執行環境時區設定影響。
+- `lib/schedules.ts` 定義 `end > start` 的區間有效條件；兩個行程首尾相接不視為衝突，只有時間重疊才視為衝突。
 
-### 8.5 資料表概要（欄位細節由各領域在 migration 中定義）
+## 5. 資料來源與持久化
 
-| 資料表 | 擁有者 | 關鍵欄位 |
-| --- | --- | --- |
-| `categories` | A | `id`、`owner_id`、`name`、`color`、`is_default` |
-| `events` | A | `id`、`owner_id`、`category_id`、`title`、`start_at`、`end_at`、`is_group_public` |
-| `groups` | B | `id`、`name`、`owner_id` |
-| `group_members` | B | `group_id`、`user_id`、`role` |
-| `group_invites` | B | `code`、`group_id`、`expires_at` |
-| `group_events` | B | `id`、`group_id`、`created_by`、`title`、`start_at`、`end_at` |
+### 5.1 Supabase 資料
 
-### 8.6 合約變更流程
+| 資料表／RPC | 程式用途 | 說明 |
+|---|---|---|
+| `categories` | 個人行程類別 | 讀取、新增、修改、刪除；首次載入時建立三個預設類別。 |
+| `events` | 個人行程 | 讀取、新增、修改、刪除；新增個人行程時 `is_group_public` 設為 `false`。 |
+| `groups` | 小組資料 | 建立、修改小組名稱，以及讀取建立者資訊。 |
+| `group_members` | 小組成員 | 建立小組時加入建立者；邀請加入由 RPC 處理。 |
+| `app_group_events` | 小組共享行程 | 讀取、新增、刪除小組行程。此名稱可能是資料表或資料庫 View，實際型態需以 Supabase schema 為準。 |
+| `app_member_colors` | 成員顏色 | 依小組及使用者儲存成員色彩。 |
+| `mcp_servers` | 外部 MCP Server 設定 | `lib/mcp/storage.ts` 支援讀取、upsert、刪除；migration 建立此表與使用者層級 RLS。 |
+| `join_group_by_invite` | 加入小組 | 以邀請碼加入，回傳小組 ID。 |
+| `get_my_groups` | 取得小組 | 回傳目前使用者可加入的小組及成員資訊。 |
+| `get_group_invite` | 取得邀請碼 | 供建立／複製小組邀請連結使用。 |
+| `app_group_busy` | 取得成員忙碌區塊 | 小組畫面使用此 RPC 取得已遮罩的成員忙碌時段。 |
+| `get_my_group_busy_sharing` | 讀取分享狀態 | 取得目前使用者在指定小組是否分享忙碌時間。 |
+| `set_my_group_busy_sharing` | 更新分享狀態 | 開啟或關閉自己的小組忙碌時間分享。 |
+| `app_remove_group` | 刪除／退出小組 | 依目前使用者與小組角色執行移除流程。 |
 
-1. 任何人要改 API 或資料表，先在 Issue 提出，由「脈絡架構與合約守門員」確認。
-2. 先更新本檔案與 Zod schema，再改程式。
-3. 合約變更的 PR 必須同時通知另一個領域的全端與整合者審查。
+> **資料庫前置條件：** 本 repository 沒有提供上述主要行程／小組資料表及 RPC 的完整建立 SQL。只有 `supabase/migrations/20261210_mcp_servers.sql` 可直接在本專案中找到。部署前必須確認 Supabase 專案已存在主畫面使用的 tables、views、functions 與適當 RLS policies。
+
+### 5.2 瀏覽器 localStorage
+
+以下資料目前保存在使用者瀏覽器，不等同於雲端同步資料：
+
+| 資料 | Key／規則 | 用途與限制 |
+|---|---|---|
+| 語言 | `riri-language` | 中／英文偏好。 |
+| 主題 | `riri-theme-mode` | 淺粉、淺藍、深粉、深藍。 |
+| AI 對話 | `butler-chat:{userId}:{scope}` | 個人與小組對話分開保存；最多保留最近 100 則字串訊息。 |
+| AI 人設 | `butler-personas:{userId}` | 已保存人設與目前使用的人設；另有舊版單一人設 key 相容處理。 |
+| 隱藏的小組行程 | `hidden-group-events:{userId}` | 只控制自己個人行事曆是否顯示該共享行程，不會刪除小組行程。 |
+| 讀書計畫鎖定標記 | `locked-study-events:{userId}` | 將已確認的讀書行程標示為鎖定；標記不存於行程資料表。 |
+| 固定行程標記 | `fixed-events:{userId}` | 保存排程邏輯使用的固定行程 ID。 |
+| 外部 MCP 設定備援 | `riri-external-mcp-servers-v1` | Supabase 設定載入失敗或未登入時的本機備援。 |
+
+瀏覽器資料可能因清除網站資料、換裝置或更換瀏覽器而遺失。聊天、人設、隱藏狀態與鎖定標記目前沒有統一的跨裝置雲端同步機制。
+
+## 6. 功能領域與核心規則
+
+### 6.1 個人行程與類別
+
+- 預設類別為「學習」、「工作」、「娛樂」；類別與行程均透過 Supabase 儲存。
+- 使用者可新增自訂類別、修改名稱與顏色，以及刪除類別。
+- 刪除類別前，程式會先將該類別的個人行程移至另一個既有類別，再刪除原類別。
+- 新增／修改行程前會檢查標題、時間順序、最早開始時間、是否為過去時間，以及同日行程衝突。
+- 編輯鎖定讀書行程時會再詢問使用者是否要繼續。
+- 目前行程卡片以點擊開啟編輯，沒有實作拖曳移動行程。
+
+### 6.2 小組協作與隱私
+
+- 建立小組時會寫入 `groups`，並將建立者加入 `group_members`。
+- 邀請連結將邀請碼放在 URL hash（`#invite=...`）；頁面載入後暫存邀請碼並透過 RPC 加入小組。
+- 小組名稱驗證上限為 32 個字元。
+- 小組成員可以建立共享行程、調整自己的成員顏色，以及開啟／關閉忙碌時間分享。
+- 個人模式可選擇隱藏某筆小組共享行程；此操作只影響目前使用者的個人行事曆顯示。
+- 小組模式中，自己的個人行程以「忙碌中」遮罩；其他成員由 `app_group_busy` 提供忙碌區塊，前端不以原始標題或類別顯示。
+- 切換至小組模式時，程式每 30 秒與視窗重新取得焦點時更新忙碌資料；不是即時推播。
+- 共同空檔矩陣以目前週曆的日期為範圍，計算 06:00–24:00 中至少一小時且所有目前參與比對的成員都沒有忙碌區塊的時段。
+- 伺服器端如何驗證小組成員、忙碌分享權限與遮罩結果，取決於外部 Supabase RPC 與 RLS 實作；本 repository 未包含這些函式的 SQL 定義。
+
+### 6.3 AI 管家主流程
+
+目前主畫面會建立內建 MCP Server 與 `McpClient`，並以 `InProcessMcpTransport` 在同一執行環境呼叫工具。`lib/ai-butler-agent.ts` 先呼叫 `tools/list` 探索工具，再依文字特徵選擇適合的工具；排程解析使用專案內的規則式邏輯。
+
+**內建工具（共 9 個）：**
+
+| 工具 | 用途 |
+|---|---|
+| `schedule_tasks` | 解析自然語言排程需求並產生行程提案。 |
+| `find_available_slots` | 依日期與連續時長尋找可用空檔。 |
+| `list_events` | 依日期或關鍵字查詢行程。 |
+| `find_events_to_delete` | 搜尋符合使用者刪除描述的候選行程；本工具不直接刪除。 |
+| `get_current_date` | 回覆目前日期與星期。 |
+| `create_study_plan` | 產生考試倒數讀書計畫。 |
+| `modify_study_session` | 修改讀書時段；鎖定時段需明確確認，且不可移至考試日或之後。 |
+| `check_entertainment_allowed` | 依讀書策略檢查是否可安排娛樂。 |
+| `analyze_study_progress` | 根據提供的讀書時段與完成 ID 計算進度及逾期項目。 |
+
+**提案生命週期：**
+
+```mermaid
+flowchart TD
+    A[使用者輸入文字] --> B[AI 管家辨識意圖]
+    B --> C[tools/list 探索內建工具]
+    C --> D[呼叫排程／查詢工具]
+    D --> E{工具結果}
+    E -->|需要排程| F[產生提案，不立即寫入]
+    E -->|查詢| G[整理空檔／行程回覆]
+    E -->|刪除意圖| H[列出刪除候選]
+    F --> I[使用者檢視、編輯或取消]
+    I -->|確認| J[再次檢查衝突並寫入 Supabase]
+    I -->|取消| K[不新增行程]
+    H --> L[使用者選擇隱藏或刪除]
+```
+
+- 排程提案在使用者確認前不會寫入資料庫。
+- 提案可調整日期、時間與內容，也可移除個別提案列。
+- 遇到衝突時，系統會提供附近替代時段；部分個人單筆提案可選擇取代衝突行程。
+- 讀書計畫衝突處理可提出移動一般個人行程的方案，使用者另行確認後才執行。
+- 使用者可透過 AI 尋找刪除候選；刪除仍需在候選卡片上確認。
+- 個人與小組兩種對話脈絡分開保存。
+
+### 6.4 讀書計畫
+
+`lib/study-plan.ts` 定義兩種策略：
+
+| 模式 | 名稱 | 規則 |
+|---|---|---|
+| `chill` | 平均分散排程 | 將章節複習平均分散在考試前的可用日期。 |
+| `parent` | 優先安排讀書 | 從今天開始優先安排章節，最後一次總複習安排在考試前一天；未完成的複習可能阻擋較早的娛樂提案。 |
+
+其他排程規則：
+
+- 考試日期必須是未來日期，考試當天不安排複習。
+- 預設每次一小時、每日最多四小時、可排時段為 08:00–22:00。
+- 會避開既有忙碌時段，今天的第一個候選時間也不得早於現在時間（並以半小時為單位進位）。
+- 成功產生的讀書時段會標記為 `locked`；前端確認寫入後，鎖定 ID 目前存在 localStorage。
+- `analyze_study_progress` 可接受已完成時段 ID，但目前主畫面沒有完成勾選流程，也沒有將完成 ID 傳入一般 AI 對話的 MCP Context；因此不可將其描述為已完整提供的使用者進度管理介面。
+- 主畫面目前固定使用 `planMode = "chill"`。`parent` 策略可由底層工具／Gemini API 的參數使用，但主畫面尚未提供策略切換控制。
+
+### 6.5 MCP 與 Gemini
+
+**內建 MCP API**
+
+- `GET /api/mcp`：回傳伺服器資訊、工具數量及工具名稱／描述。
+- `POST /api/mcp`：接收 JSON-RPC 2.0 請求，可選擇附帶 `McpExecutionContext`。
+- `POST /api/mcp/demo`：提供示範工具 `get_weather_brief`、`suggest_pomodoro_plan`、`break_down_task`。天氣文字由程式內的預設資料產生，並非即時天氣服務。
+
+**Gemini API**
+
+- `POST /api/ai/butler` 接收對話文字、歷史訊息、人設、讀書策略、行事曆 Context、外部伺服器工具清單與使用者確認狀態。
+- 使用 Gemini 2.5 Flash；最多執行五輪 Tool Calling。
+- API Key 可由請求 `apiKey` 提供，或由伺服器環境變數 `GEMINI_API_KEY` 提供。
+- 此 Route Handler 與主畫面現行的規則式 AI 管家是分開的流程。
+
+**外部 MCP**
+
+- `lib/mcp/external.ts` 支援 Streamable HTTP 與傳統 SSE，請求逾時設定為 15 秒。
+- `POST /api/mcp/proxy` 提供 `test`、`listTools`、`callTool` 操作。
+- 外部設定型別包含 URL、傳輸方式、自訂 HTTP Headers、啟用狀態與是否需要執行前確認。
+- `mcp_servers` migration 啟用 RLS，讓每位登入使用者管理自己的 MCP 設定。
+- `McpHubView` 已包含新增、編輯、測試伺服器及手動呼叫工具的 UI，但目前沒有被 `app/page.tsx` 引入或掛載。
+
+## 7. API 路由與回應格式
+
+目前 API 並沒有共用的 `{ success, data, error }` Envelope；各 Route Handler 依用途回傳不同格式。
+
+| 方法與路徑 | 用途 | 實際回應概況 | 目前認證狀態 |
+|---|---|---|---|
+| `POST /api/ai/butler` | 呼叫 Gemini AI 管家 | 成功時回傳 `runGeminiButlerLoop()` 結果；錯誤時可能回傳 `{ mode: "error", error }`。空白訊息回 HTTP 400。 | Route Handler 本身未檢查登入身分。 |
+| `GET /api/mcp` | 查看內建 MCP 工具 | `{ ok, protocolVersion, serverInfo, toolsCount, tools }` | Route Handler 本身未檢查登入身分。 |
+| `POST /api/mcp` | 執行內建 MCP JSON-RPC | 回傳 JSON-RPC response；解析錯誤時回 HTTP 400 與 JSON-RPC error。 | Route Handler 本身未檢查登入身分。 |
+| `POST /api/mcp/demo` | 執行示範 MCP 工具 | 回傳 JSON-RPC response。 | Route Handler 本身未檢查登入身分。 |
+| `POST /api/mcp/proxy` | 呼叫外部 MCP Server | 成功時 `{ ok: true, ...output }`；失敗時 `{ ok: false, error }`。 | Route Handler 本身未檢查登入身分。 |
+
+### 7.1 安全注意事項
+
+- `proxy.ts` 的 matcher 明確排除 `/api`，所以不能把頁面登入保護視為 API 的存取控制。
+- 所有需要使用者身分或個人資料的 API，正式部署前都必須自行驗證 Supabase Session，並在伺服器端確認資源權限。
+- 直接由瀏覽器操作資料表時，資料安全須仰賴 Supabase RLS。請勿只依賴前端是否顯示某個按鈕。
+- `mcp_servers` migration 已對該資料表設定 RLS，但其他資料表與 RPC 的政策必須另行確認。
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` 是公開用的 publishable key；不得將 service-role／secret key 放進任何 `NEXT_PUBLIC_` 變數。
+- 外部 MCP Headers 可能包含憑證。不要將含 Token 的設定、日誌或截圖提交到版本控制。
+
+## 8. 測試策略與現有測試
+
+### 8.1 指令
+
+```bash
+npm run lint
+npm run test:unit
+npm run test:e2e
+npm run build
+```
+
+- Vitest 設定只收集 `tests/unit/**/*.test.ts`。
+- Playwright 設定位於 `playwright.config.ts`，使用 Desktop Chrome，Base URL 為 `http://127.0.0.1:3100`，並自動啟動 `npm run dev -- --hostname 127.0.0.1 --port 3100`。
+- `npm run test:e2e` 對應 `playwright test`。
+
+### 8.2 測試涵蓋範圍
+
+| 測試領域 | 主要檔案 | 涵蓋內容 |
+|---|---|---|
+| 登入與註冊 | `tests/e2e/auth.spec.ts` | 登入成功／失敗、欄位驗證、註冊密碼驗證、Google 登入不可用提示。 |
+| 行事曆 | `tests/e2e/calendar.spec.ts` | 行程新增、時間驗證、過去時間限制、類別篩選、週／月導覽、AI 提案、衝突、隱私遮罩、小組行程。 |
+| 日期邏輯 | `tests/unit/calendar.test.ts` | 週與月日期計算、月份切換。 |
+| 行程與類別 | `tests/unit/schedules.test.ts`、`categories.test.ts` | 時間有效性、衝突、首尾相接、過去行程、類別名稱與色碼。 |
+| 小組與隱私 | `tests/unit/groups.test.ts`、`privacy.test.ts`、`common-availability.test.ts` | 小組名稱、遮罩規則與共同空檔。 |
+| AI 與排程 | `tests/unit/ai-scheduling.test.ts`、`ai-butler-mcp.test.ts`、`study-plan.test.ts` | 意圖解析、空檔、讀書計畫、人設與 MCP 工具呼叫。 |
+| MCP | `tests/unit/mcp.test.ts`、`external-mcp.test.ts` | JSON-RPC、工具呼叫、外部 URL／傳輸與工具 schema。 |
+
+測試名稱部分沿用 `AC-...` 編號，但目前並非所有 User Story 驗收條件都有一對一測試；不要將現有測試覆蓋範圍解讀為完整驗收或資料庫 RLS 安全稽核。
+
+## 9. 開發與變更原則
+
+1. 修改排程演算法時，優先將可獨立測試的規則放在 `lib/calendar.ts`、`lib/schedules.ts`、`lib/ai-scheduling.ts` 或 `lib/study-plan.ts`，並更新相對應的 Vitest 測試。
+2. 修改 Supabase 欄位、View 或 RPC 時，先核對實際 Supabase schema；若變更需要 SQL，應同步提交 migration，並確認 RLS 與資料權限。
+3. 修改 API 時，需明確記錄請求欄位、回應格式、認證方式及錯誤狀態，不假設各端點共用相同 Envelope。
+4. 修改 MCP 工具時，同步更新工具定義、執行 handler、AI 工具選擇流程與測試。
+5. 修改主畫面互動時，注意 `app/page.tsx` 有大量依賴同一份 state 的功能；改動前應確認個人／小組 scope、提案、刪除候選與日期檢視是否互相影響。
+6. 將「已實作」、「底層已有但尚未接入 UI」及「尚未實作」分開記錄，避免以規劃文件取代程式現況。
