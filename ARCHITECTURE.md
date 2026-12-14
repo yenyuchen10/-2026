@@ -186,7 +186,7 @@ flowchart TD
 | `set_my_group_busy_sharing` | 更新分享狀態 | 開啟或關閉自己的小組忙碌時間分享。 |
 | `app_remove_group` | 刪除／退出小組 | 依目前使用者與小組角色執行移除流程。 |
 
-> **資料庫前置條件：** 本 repository 沒有提供上述主要行程／小組資料表及 RPC 的完整建立 SQL。只有 `supabase/migrations/20261210_mcp_servers.sql` 可直接在本專案中找到。部署前必須確認 Supabase 專案已存在主畫面使用的 tables、views、functions 與適當 RLS policies。
+> **資料庫前置條件：** 本 repository 沒有提供上述主要行程／小組資料表及 RPC 的完整建立 SQL。部署前必須確認 Supabase 專案已存在主畫面使用的 tables、views 與 functions。`supabase/migrations/20261214_domain_rls_policies.sql` 為既有 `categories`、`events`、`groups`、`group_members`、`app_member_colors` 和 `app_group_events` 啟用 RLS，並限制個人資料只能由擁有者存取、小組資料只能由成員存取；小組邀請及退出仍由 RPC 處理。此遷移會替換這些資料表上的既有 policies，並要求 `app_group_events` 是資料表（或 partitioned table）；若實際上是 View，必須先將相同的成員隔離政策套用至其底層資料表再部署。因 RPC 定義未納入 repository，部署前也必須確認所有涉及成員、邀請及忙碌資料的 RPC 會自行驗證 `auth.uid()`，尤其是 `SECURITY DEFINER` 函式。
 
 ### 5.2 瀏覽器 localStorage
 
