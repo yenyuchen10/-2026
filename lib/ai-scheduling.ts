@@ -121,7 +121,7 @@ function resolveWindow(text: string, durationHours: number): TimeRange | undefin
   if (/上午|早上/.test(text)) return { start: 6, end: 12 };
   if (/中午/.test(text)) return { start: 11, end: 14 };
   if (/下午/.test(text)) return { start: 12, end: 18 };
-  if (/晚上|晚間/.test(text)) return { start: 18, end: 24 };
+  if (/晚上|晚間/.test(text)) return { start: 18, end: 21 };
   return undefined;
 }
 
@@ -182,10 +182,10 @@ export function findAvailableScheduleSlots(
       const memberRanges = busyRangesByDate[date] ?? [];
       const window = date === todayKey
         ? {
-          start: Math.max(6, now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600),
-          end: 24,
+          start: Math.max(9, now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600),
+          end: 21,
         }
-        : { start: 6, end: 24 };
+        : { start: 9, end: 21 };
       if (window.end <= window.start) return [];
 
       const available = memberRanges.length > 1
@@ -278,7 +278,7 @@ export function createScheduleProposals(
       const memberRanges = reservations.get(date)
         ?? busyRangesByDate[date]
         ?? [];
-      const requestedWindow = task.window ?? { start: 6, end: 24 };
+      const requestedWindow = task.window ?? { start: 9, end: 21 };
       const window = date === todayKey
         ? { ...requestedWindow, start: Math.max(
           requestedWindow.start,

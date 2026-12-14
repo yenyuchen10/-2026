@@ -60,12 +60,6 @@ describe("schedule time rules", () => {
     )).toBe(false);
   });
 });
-
-
-  isValidCategoryName,
-  isValidHexColor,
-} from "../../lib/schedules";
-
 describe("custom schedule categories", () => {
   it("AC-1.3-1 accepts a unique category name and valid hex color", () => {
     expect(isValidCategoryName("運動", ["學習", "工作", "娛樂"])).toBe(true);
