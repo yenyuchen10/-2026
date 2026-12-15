@@ -1,0 +1,107 @@
+import { expect, test } from "@playwright/test";
+
+test("AC-5.2-1 GET /api/mcp returns the live server metadata and tool catalogue", async ({ request }) => {
+  const response = await request.get("/api/mcp");
+
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+
+  expect(body).toMatchObject({
+    ok: true,
+    protocolVersion: "2024-11-05",
+    serverInfo: { name: "riri-schedule-mcp", version: "1.0.0" },
+  });
+  expect(body.toolsCount).toBeGreaterThan(0);
+  expect(body.tools.map((tool: { name: string }) => tool.name)).toContain("list_events");
+});
+
+test("AC-5.2-2 JSON-RPC initialize, tools/list, and tools/call use the running Next API", async ({ request }) => {
+  const initialize = await request.post("/api/mcp", {
+    data: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "playwright-e2e", version: "1.0.0" },
+      },
+    },
+  });
+  expect(initialize.status()).toBe(200);
+  expect(await initialize.json()).toMatchObject({
+    jsonrpc: "2.0",
+    id: 1,
+    result: {
+      protocolVersion: "2024-11-05",
+      serverInfo: { name: "riri-schedule-mcp", version: "1.0.0" },
+    },
+  });
+
+  const list = await request.post("/api/mcp", {
+    data: { jsonrpc: "2.0", id: 2, method: "tools/list" },
+  });
+  expect(list.status()).toBe(200);
+  const listBody = await list.json();
+  expect(listBody.result.tools.map((tool: { name: string }) => tool.name)).toContain("list_events");
+
+  // Exercise the actual HTTP route and MCP handler with a deterministic request context.
+  const call = await request.post("/api/mcp", {
+    data: {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "list_events",
+        arguments: { dateKeys: ["2026-12-15"], keyword: "專題" },
+      },
+      context: {
+        events: [
+          {
+            id: "e2e-event-1",
+            title: "資料庫專題討論",
+            date: "2026-12-15",
+            start: 10,
+            end: 11,
+            category: "學習",
+          },
+          {
+            id: "e2e-event-2",
+            title: "不符合關鍵字的行程",
+            date: "2026-12-15",
+            start: 13,
+            end: 14,
+            category: "工作",
+          },
+        ],
+      },
+    },
+  });
+
+  expect(call.status()).toBe(200);
+  const callBody = await call.json();
+  expect(callBody).toMatchObject({ jsonrpc: "2.0", id: 3 });
+  expect(callBody.result.structuredContent.events).toEqual([
+    {
+      id: "e2e-event-1",
+      title: "資料庫專題討論",
+      date: "2026-12-15",
+      start: 10,
+      end: 11,
+      category: "學習",
+    },
+  ]);
+});
+
+test("AC-5.2-3 invalid JSON-RPC requests return a protocol error", async ({ request }) => {
+  const response = await request.post("/api/mcp", {
+    data: { jsonrpc: "1.0", id: 4, method: "tools/list" },
+  });
+
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject({
+    jsonrpc: "2.0",
+    id: 4,
+    error: { code: -32600, message: "Invalid Request" },
+  });
+});

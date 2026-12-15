@@ -29,6 +29,12 @@ async function isSessionValid(
 }
 
 export async function proxy(request: NextRequest) {
+  const isE2ETestSession =
+    process.env.NODE_ENV === "development" &&
+    process.env.E2E_TEST_MODE === "true" &&
+    request.cookies.get("riri-e2e-session")?.value === "playwright";
+  if (isE2ETestSession) return NextResponse.next({ request });
+
   let supabaseResponse = NextResponse.next({ request });
   const supabase = createServerClient(
     SUPABASE_URL,

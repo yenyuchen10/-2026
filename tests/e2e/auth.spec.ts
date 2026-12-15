@@ -1,17 +1,13 @@
 import { expect, test } from "@playwright/test";
+import { supabaseCorsHeaders } from "./support/supabase-fixture";
 
-test("AC-1.1-1 submits login credentials and shows a generic error for invalid credentials", async ({ page }) => {
+test("AC-1.1-2 rejects invalid login credentials", async ({ page }) => {
   let loginRequests = 0;
   page.on("request", (request) => {
     if (request.url().includes("/auth/v1/token") && request.method() === "POST") loginRequests += 1;
   });
   await page.route("**/auth/v1/token*", async (route) => {
-    const corsHeaders = {
-      "Access-Control-Allow-Origin": route.request().headers().origin ?? "http://127.0.0.1:3100",
-      "Access-Control-Allow-Credentials": "true",
-      "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-      "Access-Control-Allow-Headers": "apikey,authorization,content-type,x-client-info",
-    };
+    const corsHeaders = supabaseCorsHeaders(route.request());
 
     if (route.request().method() === "OPTIONS") {
       await route.fulfill({ status: 204, headers: corsHeaders });
@@ -37,12 +33,6 @@ test("AC-1.1-1 submits login credentials and shows a generic error for invalid c
 });
 
 test("AC-1.1-1 navigates to the calendar after successful login", async ({ page }) => {
-  const corsHeaders = (origin: string | undefined) => ({
-    "Access-Control-Allow-Origin": origin ?? "http://127.0.0.1:3100",
-    "Access-Control-Allow-Credentials": "true",
-    "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "apikey,authorization,content-type,x-client-info",
-  });
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const accessToken = [
     encode({ alg: "HS256", typ: "JWT" }),
@@ -51,7 +41,7 @@ test("AC-1.1-1 navigates to the calendar after successful login", async ({ page 
   ].join(".");
 
   await page.route("**/auth/v1/token*", async (route) => {
-    const headers = corsHeaders(route.request().headers().origin);
+    const headers = supabaseCorsHeaders(route.request());
     if (route.request().method() === "OPTIONS") {
       await route.fulfill({ status: 204, headers });
       return;
@@ -85,7 +75,9 @@ test("AC-1.1-1 navigates to the calendar after successful login", async ({ page 
   await page.locator("#password").fill("password123");
   await page.getByRole("button", { name: "登入", exact: true }).click();
 
-  await expect(page).toHaveURL("http://localhost:3000/");
+  const baseURL = test.info().project.use.baseURL;
+  if (typeof baseURL !== "string") throw new Error("Playwright baseURL must be configured");
+  await expect(page).toHaveURL(new URL("/", baseURL).toString());
   await expect(page.getByRole("heading", { name: "Calendar" })).toBeVisible();
 });
 
@@ -120,10 +112,9 @@ test("AC-1.1-3 validates registration password length and confirmation", async (
   await expect(page.getByText("兩次輸入的密碼不一致。")).toBeVisible();
 });
 
-test("AC-1.1-1 explains Google login is unavailable before provider setup", async ({ page }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "使用 Google 登入" }).click();
+test("AC-1.1-5 redirects unauthenticated visits to the calendar to login", async ({ page }) => {
+  await page.goto("/");
 
-  await expect(page.getByRole("status")).toHaveText("Google 登入尚未連接驗證服務，目前無法登入。");
   await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByLabel("電子郵件")).toBeVisible();
 });

@@ -345,13 +345,14 @@ npm run build
 
 - Vitest 設定只收集 `tests/unit/**/*.test.ts`。
 - Playwright 設定位於 `playwright.config.ts`，使用 Desktop Chrome，Base URL 為 `http://127.0.0.1:3100`，並自動啟動 `npm run dev -- --hostname 127.0.0.1 --port 3100`。
+- Playwright E2E 使用隔離的 Supabase Auth／REST 假資料；只有 development server 設定 `E2E_TEST_MODE=true` 且請求帶有 E2E session cookie 時，頁面 Proxy 才略過 Session 驗證。Production 不接受此測試模式。
 - `npm run test:e2e` 對應 `playwright test`。
 
 ### 8.2 測試涵蓋範圍
 
 | 測試領域 | 主要檔案 | 涵蓋內容 |
 |---|---|---|
-| 登入與註冊 | `tests/e2e/auth.spec.ts` | 登入成功／失敗、欄位驗證、註冊密碼驗證、Google 登入不可用提示。 |
+| 登入與註冊 | `tests/e2e/auth.spec.ts` | 登入成功／失敗、欄位驗證、註冊密碼驗證、未登入頁面重新導向。 |
 | 行事曆 | `tests/e2e/calendar.spec.ts` | 行程新增、時間驗證、過去時間限制、類別篩選、週／月導覽、AI 提案、衝突、隱私遮罩、小組行程。 |
 | 日期邏輯 | `tests/unit/calendar.test.ts` | 週與月日期計算、月份切換。 |
 | 行程與類別 | `tests/unit/schedules.test.ts`、`categories.test.ts` | 時間有效性、衝突、首尾相接、過去行程、類別名稱與色碼。 |

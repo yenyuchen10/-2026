@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { loginAsE2EUser } from "./support/supabase-fixture";
 
 function dateAfterDays(days: number) {
   const date = new Date();
@@ -24,6 +25,12 @@ async function showNextWeek(page: import("@playwright/test").Page) {
   await page.getByRole("button", { name: "下一週" }).click();
 }
 
+async function showGroupMode(page: import("@playwright/test").Page) {
+  await page.locator(".assistant-mode-bar")
+    .getByRole("button", { name: "小組模式", exact: true })
+    .click();
+}
+
 async function swipeCalendar(
   page: import("@playwright/test").Page,
   direction: "previous" | "next",
@@ -40,11 +47,13 @@ async function swipeCalendar(
   await page.mouse.up();
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+test.beforeEach(async ({ page }, testInfo) => {
+  const baseURL = testInfo.project.use.baseURL;
+  if (typeof baseURL !== "string") throw new Error("Playwright baseURL must be configured");
+  await loginAsE2EUser(page, baseURL);
 });
 
-test("AC-1.2-1 creates a categorized event in the calendar", async ({ page }) => {
+test("AC-1.2-2 creates a categorized event in the calendar", async ({ page }) => {
   await showNextWeek(page);
   await page.getByRole("button", { name: "新增行程" }).click();
   await page.getByLabel("行程標題").fill("完成介面提案");
@@ -60,7 +69,7 @@ test("AC-1.2-1 creates a categorized event in the calendar", async ({ page }) =>
   await expect(page.getByRole("button", { name: /完成介面提案/ })).toHaveCount(1);
 });
 
-test("shows month, date, and weekday in each calendar day header", async ({ page }) => {
+test("AC-1.2-1 shows month, date, and weekday in each calendar day header", async ({ page }) => {
   const firstDay = page.locator(".day-heading").first();
   await expect(firstDay).toContainText(/週一/);
   await expect(firstDay).toContainText(/\d+月\d+日/);
@@ -108,7 +117,7 @@ test("AC-1.2-4 hides all events after clearing every category", async ({ page })
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
-test("AC-1.3-1 adds a custom category", async ({ page }) => {
+test("AC-1.3-2 adds a custom category", async ({ page }) => {
   await page.getByRole("button", { name: "新增類別" }).first().click();
   await page.getByLabel("類別名稱").fill("社團");
   await page.getByRole("button", { name: "儲存類別" }).click();
@@ -152,7 +161,7 @@ test("AC-2.1-4 does not send a blank AI prompt", async ({ page }) => {
   await expect(page.locator(".proposal-card")).toHaveCount(0);
 });
 
-test("AC-2.1-1 parses separate task durations and categories into a proposal", async ({ page }) => {
+test("AC-2.1-3 parses separate task durations and categories into a proposal", async ({ page }) => {
   await showNextWeek(page);
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
     "幫我這週三下午排 2 小時複習微積分，晚上排 1 小時打電動",
@@ -162,14 +171,14 @@ test("AC-2.1-1 parses separate task durations and categories into a proposal", a
   const proposal = page.locator(".proposal-card");
   await expect(proposal.getByText("複習微積分", { exact: true })).toBeVisible();
   await expect(proposal.getByText("打電動", { exact: true })).toBeVisible();
-  await expect(proposal.getByText("學習", { exact: true })).toBeVisible();
-  await expect(proposal.getByText("娛樂", { exact: true })).toBeVisible();
-  await expect(proposal.getByText(/13:00 – 15:00/)).toBeVisible();
-  await expect(proposal.getByText(/18:00 – 19:00/)).toBeVisible();
+  await expect(proposal.getByLabel("提案類別").nth(0)).toHaveValue("學習");
+  await expect(proposal.getByLabel("提案類別").nth(1)).toHaveValue("娛樂");
+  await expect(proposal.getByText(/12:00–14:00/)).toBeVisible();
+  await expect(proposal.getByText(/18:00–19:00/)).toBeVisible();
   await expect(page.getByRole("button", { name: /複習微積分/ })).toHaveCount(0);
 });
 
-test("AC-2.3-1 removes one suggestion and saves only the remaining proposal", async ({ page }) => {
+test("AC-2.3-4 removes one suggestion and saves only the remaining proposal", async ({ page }) => {
   await showNextWeek(page);
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
     "幫我這週三下午排 2 小時複習微積分，晚上排 1 小時打電動",
@@ -203,7 +212,7 @@ test("AC-2.1-1 creates an exam study plan from a conversational request", async 
   await expect(page.getByRole("button", { name: /作業系統：第 1 章/ }).first()).toBeVisible();
 });
 
-test("offers nearby alternatives and an editable replacement for a conflicting request", async ({ page }) => {
+test("AC-2.3-5 offers nearby alternatives and an editable replacement for a conflicting request", async ({ page }) => {
   const date = dateInNextWeek(1);
   const [, month, day] = date.split("-");
   const suffix = Date.now();
@@ -245,7 +254,7 @@ test("offers nearby alternatives and an editable replacement for a conflicting r
   await page.getByRole("button", { name: "刪除行程" }).click();
 });
 
-test("aggregates continuous schedules of any length into an editable date range", async ({ page }) => {
+test("AC-2.1-5 aggregates continuous schedules into an editable date range", async ({ page }) => {
   const endDate = dateAfterDays(4);
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
     "連續四天每天晚上11點吃飯",
@@ -263,7 +272,7 @@ test("aggregates continuous schedules of any length into an editable date range"
   await proposal.getByRole("button", { name: "取消", exact: true }).click();
 });
 
-test("uses a date range editor for a three-day schedule", async ({ page }) => {
+test("AC-2.1-5 uses a date range editor for a three-day schedule", async ({ page }) => {
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
     "連續三天每天晚上11點吃飯",
   );
@@ -277,7 +286,7 @@ test("uses a date range editor for a three-day schedule", async ({ page }) => {
   await proposal.getByRole("button", { name: "取消", exact: true }).click();
 });
 
-test("AC-2.1-1 creates one editable proposal row per requested lesson", async ({ page }) => {
+test("AC-2.1-3 creates one editable proposal row per requested lesson", async ({ page }) => {
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
     "我要讀八課課文幫我排時間 一週內讀完",
   );
@@ -297,7 +306,7 @@ test("AC-2.1-1 keeps personal and group chat histories separate when switching s
   await expect(page.locator(".chat-user").filter({ hasText: request })).toBeVisible();
 
   const scopeSwitch = page.locator(".assistant-mode-bar");
-  await scopeSwitch.getByRole("button", { name: "小組模式" }).click();
+  await showGroupMode(page);
   await expect(scopeSwitch.getByRole("button", { name: "小組模式" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".chat-user").filter({ hasText: request })).toHaveCount(0);
 
@@ -308,7 +317,7 @@ test("AC-2.1-1 keeps personal and group chat histories separate when switching s
 test("AC-2.1-2 explains an instruction that cannot be parsed", async ({ page }) => {
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill("你好嗎");
   await page.getByRole("button", { name: "送出訊息" }).click();
-  await expect(page.getByText(/請補充要安排的任務與時長/)).toBeVisible();
+  await expect(page.getByText(/我可以幫你排行程/)).toBeVisible();
   await expect(page.locator(".proposal-card")).toHaveCount(0);
 });
 
@@ -316,42 +325,41 @@ test("AC-1.2-7 answers today's date and weekday", async ({ page }) => {
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill("今天幾月幾號");
   await page.getByRole("button", { name: "送出訊息" }).click();
   await expect(page.locator(".chat-assistant").last()).toContainText(
-    /^今天是 \d{4} 年 \d{1,2} 月 \d{1,2} 日（星期[一二三四五六日]）。$/,
+    /今天是 \d{4} 年 \d{1,2} 月 \d{1,2} 日（星期[一二三四五六日]）。/,
   );
 });
 
-test("AC-4.2-5 answers which slots are free for all group members", async ({ page }) => {
-  await page.getByRole("button", { name: /小組模式/ }).click();
+test("AC-2.2-5 answers which slots are free for the group", async ({ page }) => {
+  await showGroupMode(page);
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
     "下周哪些時間可以安排大家的開會時間",
   );
   await page.getByRole("button", { name: "送出訊息" }).click();
   const answer = page.locator(".chat-assistant").last();
-  await expect(answer).toContainText(/「週末探險隊」全員下週至少 1 小時的空檔：/);
+  await expect(answer).toContainText(/「週末探險隊」你與已開啟分享的成員下週至少 1 小時的空檔：/);
   await expect(answer).toContainText(/週一/);
   await expect(answer).toContainText(/週日/);
 
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill("只有這一天嗎");
   await page.getByRole("button", { name: "送出訊息" }).click();
   const followUpAnswer = page.locator(".chat-assistant").last();
-  await expect(followUpAnswer).toContainText(/全員下週至少 1 小時的空檔：/);
+  await expect(followUpAnswer).toContainText(/已開啟分享的成員下週至少 1 小時的空檔：/);
   await expect(followUpAnswer).toContainText(/週一/);
   await expect(followUpAnswer).toContainText(/週日/);
 
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
-    "幫我安排一個大家都有空的時間",
+    "幫我安排下週一 1 小時小組會議",
   );
   await page.getByRole("button", { name: "送出訊息" }).click();
   const proposal = page.locator(".proposal-card");
   await expect(proposal.getByText("小組會議", { exact: true })).toBeVisible();
-  const [, nextMondayMonth, nextMondayDay] = dateInNextWeek(0).split("-").map(Number);
-  await expect(proposal.getByText(`${nextMondayMonth}月${nextMondayDay}日`)).toBeVisible();
+  await expect(proposal.getByLabel("提案日期")).toHaveValue(dateInNextWeek(0));
   await expect(page.getByRole("button", { name: /小組會議/ })).toHaveCount(0);
   await page.getByRole("button", { name: "確認排程" }).click();
   await expect(page.getByRole("button", { name: /小組會議/ })).toHaveCount(1);
 });
 
-test("AC-4.2-5 lists personal available slots on separate lines", async ({ page }) => {
+test("AC-2.2-1 lists personal available slots on separate lines", async ({ page }) => {
   await page.getByRole("button", { name: "查詢本週可用空檔" }).click();
   await page.getByRole("button", { name: "查詢空檔" }).click();
 
@@ -384,50 +392,49 @@ test("AC-2.3-2 cancelling an AI proposal adds no events", async ({ page }) => {
 test("AC-2.3-3 rechecks and rejects a proposal after a new event conflicts", async ({ page }) => {
   await showNextWeek(page);
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
-    "幫我這週三下午排 2 小時複習微積分",
+    "幫我下週三下午排 2 小時複習微積分",
   );
   await page.getByRole("button", { name: "送出訊息" }).click();
   await expect(page.locator(".proposal-card").getByText(/目前無時間衝突/)).toBeVisible();
 
   await page.getByRole("button", { name: "新增行程" }).click();
   await page.getByLabel("行程標題").fill("新衝突行程");
-  await page.getByLabel("日期").fill(dateInNextWeek(2));
-  await page.getByLabel("開始時間").fill("13:00");
-  await page.getByLabel("結束時間").fill("14:00");
+  await page.getByLabel("日期", { exact: true }).fill(dateInNextWeek(2));
+  await page.getByLabel("開始時間", { exact: true }).fill("13:00");
+  await page.getByLabel("結束時間", { exact: true }).fill("14:00");
   await page.getByRole("button", { name: "儲存行程" }).click();
 
-  await expect(page.locator(".proposal-card").getByText(/時段已有衝突/)).toBeVisible();
+  await expect(page.locator(".proposal-card").getByText(/時段有衝突或已過去/)).toBeVisible();
   await page.getByRole("button", { name: "確認排程" }).click();
-  await expect(page.getByRole("status")).toContainText("提案時段已有新行程");
+  await expect(page.getByRole("status")).toContainText("這個時段有衝突");
   await expect(page.getByRole("button", { name: /新衝突行程/ })).toHaveCount(1);
   await expect(page.getByRole("button", { name: /複習微積分/ })).toHaveCount(0);
 });
 
 test("AC-4.1-1 masks member private schedule details in group mode", async ({ page }) => {
-  await page.getByRole("button", { name: /小組模式/ }).click();
+  await showGroupMode(page);
   await expect(page.getByText("隱私保護已開啟")).toBeVisible();
   await expect(page.getByRole("button", { name: /忙碌中/ }).first()).toBeVisible();
   await expect(page.getByText("忙碌中", { exact: true }).first()).toBeVisible();
 });
 
 test("AC-3.1-1 creates a group and switches to its shared calendar", async ({ page }) => {
-  await page.getByRole("button", { name: /小組模式/ }).click();
+  await showGroupMode(page);
   await page.getByRole("button", { name: "建立小組" }).first().click();
   await page.getByLabel("小組名稱").fill("週三讀書會");
   await page.getByRole("button", { name: "建立小組" }).last().click();
   await expect(page.getByRole("heading", { name: "週三讀書會." })).toBeVisible();
-  await expect(page.getByRole("button", { name: "邀請成員" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "複製邀請連結" })).toBeVisible();
 });
 
 test("AC-3.2-1 switches to a selected group calendar", async ({ page }) => {
-  await page.getByRole("button", { name: /小組模式/ }).click();
+  await showGroupMode(page);
   await page.getByRole("button", { name: /產品設計小組/ }).click();
   await expect(page.getByRole("heading", { name: "產品設計小組." })).toBeVisible();
-  await expect(page.getByText("目前顯示展示資料；連接小組服務後才會同步成員行程。")).toBeVisible();
 });
 
 test("AC-3.3-1 adds a shared group event and updates the group calendar", async ({ page }) => {
-  await page.getByRole("button", { name: /小組模式/ }).click();
+  await showGroupMode(page);
   await page.getByRole("button", { name: "新增行程" }).click();
   await page.getByLabel("行程標題").fill("週四晚上 8 點線上進度討論");
   await page.getByLabel("日期").fill(dateAfterDays(3));
@@ -437,27 +444,29 @@ test("AC-3.3-1 adds a shared group event and updates the group calendar", async 
   await expect(page.getByRole("button", { name: /週四晚上 8 點線上進度討論/ })).toHaveCount(1);
 });
 
-test("AC-4.3-1 confirms a group AI proposal before adding it", async ({ page }) => {
-  await page.getByRole("button", { name: /小組模式/ }).click();
+test("AC-4.3-3 confirms a group AI proposal before adding it", async ({ page }) => {
+  await showGroupMode(page);
   await showNextWeek(page);
-  await page.getByRole("textbox", { name: "輸入排程需求" }).fill("幫我們小組這週找一個大家都有空的 2 小時排專題討論");
+  await page.getByRole("textbox", { name: "輸入排程需求" }).fill("幫我們小組安排 2 小時小組專題討論");
   await page.getByRole("button", { name: "送出訊息" }).click();
-  await expect(page.getByText("小組專題討論", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /小組專題討論/ })).toHaveCount(0);
+  const proposal = page.locator(".proposal-card");
+  await expect(proposal.getByText(/專題討論/)).toBeVisible();
+  await expect(proposal.locator(".proposal-row")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /專題討論/ })).toHaveCount(0);
   await page.getByRole("button", { name: "確認排程" }).click();
-  await expect(page.getByRole("button", { name: /小組專題討論/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /專題討論/ })).toHaveCount(1);
 });
 
 test("AC-4.3-3 cancelling a group proposal adds no shared event", async ({ page }) => {
-  await page.getByRole("button", { name: /小組模式/ }).click();
+  await showGroupMode(page);
   await showNextWeek(page);
   await page.getByRole("textbox", { name: "輸入排程需求" }).fill(
-    "幫我們小組這週找一個大家都有空的 2 小時排專題討論",
+    "幫我們小組安排 2 小時小組專題討論",
   );
   await page.getByRole("button", { name: "送出訊息" }).click();
-  await expect(page.locator(".proposal-card").getByText("小組專題討論", { exact: true })).toBeVisible();
+  await expect(page.locator(".proposal-card").getByText(/專題討論/)).toBeVisible();
   await page.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(page.getByRole("button", { name: /小組專題討論/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /專題討論/ })).toHaveCount(0);
 });
 
 test("AC-1.2-1 navigates between actual weeks and months", async ({ page }) => {

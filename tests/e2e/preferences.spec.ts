@@ -1,10 +1,13 @@
 import { expect, test } from "@playwright/test";
+import { loginAsE2EUser } from "./support/supabase-fixture";
 
-test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+test.beforeEach(async ({ page }, testInfo) => {
+  const baseURL = testInfo.project.use.baseURL;
+  if (typeof baseURL !== "string") throw new Error("Playwright baseURL must be configured");
+  await loginAsE2EUser(page, baseURL);
 });
 
-test("AC-5.1-1 switches the interface language and restores it after reload", async ({ page }) => {
+test("AC-6.1-1 switches the interface language and restores it after reload", async ({ page }) => {
   const languageSwitch = page.getByRole("group", { name: /^(語言|Language)$/ });
 
   await languageSwitch.getByRole("button", { name: "EN" }).click();
@@ -19,7 +22,7 @@ test("AC-5.1-1 switches the interface language and restores it after reload", as
   await expect(restoredLanguageSwitch.getByRole("button", { name: "EN" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("AC-5.2-1 switches the color theme and restores it after reload", async ({ page }) => {
+test("AC-6.2-1 switches the color theme and restores it after reload", async ({ page }) => {
   const themeSwitch = page.getByRole("group", { name: "色彩主題" });
   const darkBlueTheme = themeSwitch.getByRole("button", { name: "切換至深藍主題" });
 
