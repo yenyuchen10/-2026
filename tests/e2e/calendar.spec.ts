@@ -1,8 +1,20 @@
 import { expect, test } from "@playwright/test";
 import { loginAsE2EUser } from "./support/supabase-fixture";
 
+const FIXED_TEST_TIME = new Date("2026-12-14T09:00:00+08:00");
+const CLOCKED_TESTS = new Set([
+  "AC-2.1-3 parses separate task durations and categories into a proposal",
+  "AC-2.3-4 removes one suggestion and saves only the remaining proposal",
+  "AC-2.1-5 aggregates continuous schedules into an editable date range",
+  "AC-2.1-5 uses a date range editor for a three-day schedule",
+  "AC-2.2-1 lists personal available slots on separate lines",
+  "AC-2.3-1 only adds AI suggestions after confirmation",
+  "AC-2.3-2 cancelling an AI proposal adds no events",
+]);
+let dateHelperBaseTime = FIXED_TEST_TIME;
+
 function dateAfterDays(days: number) {
-  const date = new Date();
+  const date = new Date(dateHelperBaseTime.getTime());
   date.setDate(date.getDate() + days);
   return [
     date.getFullYear(),
@@ -12,7 +24,7 @@ function dateAfterDays(days: number) {
 }
 
 function dateInNextWeek(weekday: number) {
-  const date = new Date();
+  const date = new Date(dateHelperBaseTime.getTime());
   date.setDate(date.getDate() - ((date.getDay() + 6) % 7) + 7 + weekday);
   return [
     date.getFullYear(),
@@ -48,6 +60,14 @@ async function swipeCalendar(
 }
 
 test.beforeEach(async ({ page }, testInfo) => {
+  if (CLOCKED_TESTS.has(testInfo.title)) {
+    dateHelperBaseTime = FIXED_TEST_TIME;
+    await page.clock.install({ time: FIXED_TEST_TIME });
+    await page.clock.resume();
+  } else {
+    dateHelperBaseTime = new Date();
+  }
+
   const baseURL = testInfo.project.use.baseURL;
   if (typeof baseURL !== "string") throw new Error("Playwright baseURL must be configured");
   await loginAsE2EUser(page, baseURL);
