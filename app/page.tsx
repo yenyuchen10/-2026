@@ -50,61 +50,78 @@ import {
   shiftCalendarDate,
   type CalendarView,
 } from "@/lib/calendar";
+import {
+  mapGroupEvents,
+  mapGroupMemberships,
+  mapMemberColors,
+  mapOtherBusy,
+} from "@/lib/groups/mappers";
+import {
+  deleteGroupEvent,
+  deleteGroupEvents,
+  getGroupInvite,
+  insertGroup,
+  insertGroupEvent,
+  insertGroupEvents,
+  insertGroupOwnerMembership,
+  joinGroupByInvite,
+  loadGroupBusy,
+  loadGroupEvents,
+  loadMemberColors,
+  loadMyGroupBusySharing,
+  loadMyGroups,
+  renameGroup,
+  setGroupBusySharing,
+  upsertGroupMemberColor,
+} from "@/lib/groups/repository";
+import {
+  chatStorageKey,
+  fixedStorageKey,
+  hiddenStorageKey,
+  lockedStorageKey,
+  readChatHistory,
+  readFixedIds,
+  readHiddenIds,
+  readLockedIds,
+} from "@/lib/schedules/local-storage";
+import { mapCategories, mapUserEvents } from "@/lib/schedules/mappers";
+import { layoutLanes } from "@/lib/schedules/layout";
+import {
+  deleteCategoryById,
+  deleteUserEvent,
+  deleteUserEvents,
+  insertCategory,
+  insertUserEvent,
+  insertUserEvents,
+  loadCategories,
+  loadUserEvents,
+  moveEventsToCategory,
+  replaceConflictingUserEvent,
+  updateCategory,
+  updateUserEvent,
+  updateUserEventTimes,
+} from "@/lib/schedules/repository";
+import {
+  formatTime,
+  getSuggestedEventTimes,
+  timeToHours,
+  timeToMinutes,
+} from "@/lib/schedules/time";
+import type {
+  AssistantScope,
+  AvailabilityQuery,
+  ButlerRequest,
+  Category,
+  GroupInfo,
+  LongRepeatSeries,
+  PendingReschedule,
+  PendingSlotConflict,
+  Proposal,
+  RescheduleMove,
+  ScheduleItem,
+} from "@/lib/schedules/types";
 
-type Category = {
-  id: string;
-  name: string;
-  color: string;
-  softColor: string;
-};
-
-type ScheduleItem = {
-  id: string;
-  title: string;
-  category: string;
-  date: string;
-  start: number;
-  end: number;
-  group?: boolean;
-  groupId?: string;
-  ownerId?: string;
-  masked?: boolean;
-  fixed?: boolean;
-};
-
-type GroupMember = {
-  id: string;
-  name: string;
-};
-
-type GroupInfo = {
-  id: string;
-  name: string;
-  members: GroupMember[];
-};
-
-type AssistantScope = "personal" | "group";
-type Proposal = Omit<ScheduleItem, "id"> & { repeatSeriesId?: string; locked?: boolean };
-type RescheduleMove = { item: ScheduleItem; date: string; start: number; end: number };
-type PendingReschedule = { movements: RescheduleMove[]; signature: string };
-type LongRepeatSeries = { id: string; indices: number[]; items: Proposal[] };
-type PendingSlotConflict = {
-  preferred: Proposal[];
-  conflicts: ScheduleItem[];
-  alternatives: { proposalIndex: number; proposal: Proposal }[];
-  canReplace: boolean;
-  requestText: string;
-};
 type ModalName = "event" | "category" | "group" | "rename-group" | "join" | "persona" | null;
-type ButlerRequest = { text: string; rejected: { date: string; start: number; end: number }[] };
-type AvailabilityQuery = {
-  dateKeys: string[];
-  durationHours: number;
-  groupId: string | null;
-  groupName: string | null;
-  isGroupQuery: boolean;
-  periodLabel: string;
-};
 
 const initialCategories: Category[] = [
   { id: "study", name: "學習", color: "#82a99a", softColor: "#eaf2ee" },
@@ -214,35 +231,6 @@ function Icon({
   );
 }
 
-function formatTime(hour: number) {
-  const totalMinutes = Math.round(hour * 60);
-  return `${String(Math.floor(totalMinutes / 60)).padStart(2, "0")}:${String(totalMinutes % 60).padStart(2, "0")}`;
-}
-
-function getSuggestedEventTimes(date: string, today: string, now = new Date()) {
-  let startMinutes = 9 * 60;
-  if (date === today) {
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
-    startMinutes = Math.max(startMinutes, Math.ceil(currentMinutes / 15) * 15);
-  }
-  startMinutes = Math.min(startMinutes, 23 * 60);
-  const endMinutes = Math.min(startMinutes + 60, 23 * 60 + 59);
-  return {
-    start: `${String(Math.floor(startMinutes / 60)).padStart(2, "0")}:${String(startMinutes % 60).padStart(2, "0")}`,
-    end: `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`,
-  };
-}
-
-function timeToHours(value: string) {
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours + minutes / 60;
-}
-
-function timeToMinutes(value: string) {
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
 function createInitialItems(anchor: Date): ScheduleItem[] {
   const weekDates = getCalendarDates(anchor, "week");
   return initialItems.map(({ weekday, ...item }) => ({
@@ -252,25 +240,6 @@ function createInitialItems(anchor: Date): ScheduleItem[] {
 }
 
 const MAX_SAVED_MESSAGES = 100; // 一問一答成對保存，需為偶數
-
-function chatStorageKey(userId: string, scope: AssistantScope) {
-  return `butler-chat:${userId}:${scope}`;
-}
-
-function readChatHistory(userId: string, scope: AssistantScope): string[] {
-  try {
-    const stored = window.localStorage.getItem(chatStorageKey(userId, scope))
-      ?? (scope === "personal" ? window.localStorage.getItem(`butler-chat:${userId}`) : null);
-    const saved: unknown = JSON.parse(stored ?? "[]");
-    return Array.isArray(saved) && saved.every((entry) => typeof entry === "string") ? saved : [];
-  } catch {
-    return [];
-  }
-}
-
-function hiddenStorageKey(userId: string) {
-  return `hidden-group-events:${userId}`;
-}
 
 function updateScopedState<T>(
   current: Record<AssistantScope, T>,
@@ -283,43 +252,6 @@ function updateScopedState<T>(
   };
 }
 
-function readHiddenIds(userId: string): string[] {
-  try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(hiddenStorageKey(userId)) ?? "[]");
-    return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function lockedStorageKey(userId: string) {
-  return `locked-study-events:${userId}`;
-}
-
-function fixedStorageKey(userId: string) {
-  return `fixed-events:${userId}`;
-}
-
-function readFixedIds(userId: string): string[] {
-  if (!userId) return [];
-  try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(fixedStorageKey(userId)) ?? "[]");
-    return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function readLockedIds(userId: string): string[] {
-  if (!userId) return [];
-  try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(lockedStorageKey(userId)) ?? "[]");
-    return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
 function getTodayKey() {
   return getDateKey(new Date());
 }
@@ -327,27 +259,6 @@ function getTodayKey() {
 function subscribeToClock(onChange: () => void) {
   const interval = window.setInterval(onChange, 60_000);
   return () => window.clearInterval(interval);
-}
-
-// 同一時段重疊的行程並排顯示
-function layoutLanes(dayItems: ScheduleItem[]) {
-  const result: { item: ScheduleItem; lane: number; lanes: number }[] = [];
-  let cluster: { item: ScheduleItem; lane: number; lanes: number }[] = [];
-  let laneEnds: number[] = [];
-  const flush = () => {
-    cluster.forEach((entry) => result.push({ ...entry, lanes: laneEnds.length }));
-    cluster = [];
-    laneEnds = [];
-  };
-  for (const item of [...dayItems].sort((left, right) => left.start - right.start)) {
-    if (cluster.length && item.start >= Math.max(...laneEnds)) flush();
-    const free = laneEnds.findIndex((end) => end <= item.start);
-    const lane = free === -1 ? laneEnds.length : free;
-    laneEnds[lane] = item.end;
-    cluster.push({ item, lane, lanes: 1 });
-  }
-  flush();
-  return result;
 }
 
 function itemColor(item: ScheduleItem, categories: Category[], memberColors: Record<string, string> = {}) {
@@ -755,61 +666,25 @@ export default function Home() {
         { owner_id: userId, name: "工作", color: "#beb9a8", is_default: true },
         { owner_id: userId, name: "娛樂", color: "#8ba7b7", is_default: true },
       ];
-      let { data: categoryRows, error: categoryError } = await supabase
-        .from("categories").select("id, name, color, is_default").eq("owner_id", userId).order("created_at");
-      if (!categoryError && (!categoryRows || categoryRows.length === 0)) {
-        const seeded = await supabase.from("categories").insert(defaults).select("id, name, color, is_default");
-        categoryRows = seeded.data;
-        categoryError = seeded.error;
-        // 同時載入兩次時，另一次可能已經建立好預設類別
-        if (seeded.error?.code === "23505") {
-          const again = await supabase.from("categories").select("id, name, color, is_default").eq("owner_id", userId).order("created_at");
-          categoryRows = again.data;
-          categoryError = again.error;
-        }
-      }
+      const { data: categoryRows, error: categoryError } = await loadCategories(supabase, userId, defaults);
       if (cancelled) return;
       if (categoryError) {
         showToast(tn("toast.loadCategoriesFail", { msg: categoryError.message }));
       } else {
-        const loadedCategories = (categoryRows ?? []).map((row) => {
-          const defaultCategory = row.is_default
-            ? initialCategories.find((category) => category.name === row.name)
-            : undefined;
-          const color = defaultCategory?.color ?? row.color;
-          return {
-            id: row.id,
-            name: row.name,
-            color,
-            softColor: defaultCategory?.softColor ?? `${color}1c`,
-          };
-        });
+        const loadedCategories = mapCategories(categoryRows, initialCategories);
         setCategories(loadedCategories);
         setVisibleCategories(loadedCategories.map((item) => item.name));
         if (loadedCategories.length) setEventCategory(loadedCategories[0].name);
-        const categoryNames = new Map((categoryRows ?? []).map((row) => [row.id, row.name]));
-        const { data: eventRows, error: eventError } = await supabase
-          .from("events").select("id, title, category_id, start_at, end_at").eq("owner_id", userId).order("start_at");
+        const { data: eventRows, error: eventError } = await loadUserEvents(supabase, userId);
         if (eventError) {
           showToast(tn("toast.loadEventsFail", { msg: eventError.message }));
         } else if (!cancelled) {
-          setUserItems((eventRows ?? []).map((row) => {
-            const startDate = new Date(row.start_at);
-            const endDate = new Date(row.end_at);
-            return {
-              id: row.id,
-              title: row.title,
-              category: categoryNames.get(row.category_id) ?? "學習",
-              date: getDateKey(startDate),
-              start: startDate.getHours() + startDate.getMinutes() / 60,
-              end: startDate.getHours() + startDate.getMinutes() / 60 + (endDate.getTime() - startDate.getTime()) / 3_600_000,
-            };
-          }));
+          setUserItems(mapUserEvents(eventRows, categoryRows));
         }
       }
       let joinedGroupId: string | null = null;
       if (pendingInvite) {
-        const { data, error } = await supabase.rpc("join_group_by_invite", { invite_code: pendingInvite });
+        const { data, error } = await joinGroupByInvite(supabase, pendingInvite);
         if (error) {
           showToast(tn("toast.joinFail", { msg: error.message }));
           if (error.message.includes("邀請連結無效")) clearPendingInvite();
@@ -818,37 +693,17 @@ export default function Home() {
           clearPendingInvite();
         }
       }
-      const { data: groupRows, error: groupError } = await supabase.rpc("get_my_groups");
-      const { data: groupEventRows, error: groupEventError } = await supabase
-        .from("app_group_events").select("id, group_id, title, start_at, end_at").order("start_at");
+      const { data: groupRows, error: groupError } = await loadMyGroups(supabase);
+      const { data: groupEventRows, error: groupEventError } = await loadGroupEvents(supabase);
       if (!cancelled) {
         if (groupEventError) showToast(tn("toast.loadGroupEventsFail", { msg: groupEventError.message }));
         else {
-          const groupItems: ScheduleItem[] = (groupEventRows ?? []).map((row) => {
-            const startDate = new Date(row.start_at);
-            const startHour = startDate.getHours() + startDate.getMinutes() / 60;
-            return {
-              id: row.id,
-              title: row.title,
-              category: "小組行程",
-              date: getDateKey(startDate),
-              start: startHour,
-              end: startHour + (new Date(row.end_at).getTime() - startDate.getTime()) / 3_600_000,
-              group: true,
-              groupId: row.group_id,
-            };
-          });
+          const groupItems = mapGroupEvents(groupEventRows);
           setUserItems((current) => [...current.filter((item) => !item.group), ...groupItems]);
         }
         if (groupError) showToast(tn("toast.loadGroupsFail", { msg: groupError.message }));
         else {
-          const loaded = new Map<string, GroupInfo>();
-          for (const row of (groupRows ?? []) as { group_id: string; group_name: string; member_id: string; member_name: string }[]) {
-            const group = loaded.get(row.group_id) ?? { id: row.group_id, name: row.group_name, members: [] };
-            group.members.push({ id: row.member_id, name: row.member_name });
-            loaded.set(row.group_id, group);
-          }
-          const list = [...loaded.values()];
+          const list = mapGroupMemberships(groupRows);
           setGroups(list);
           setActiveGroupId(joinedGroupId ?? list[0]?.id ?? "");
           if (joinedGroupId) {
@@ -871,24 +726,15 @@ export default function Home() {
     let cancelled = false;
     async function loadMemberData() {
       const [busy, colors, sharing] = await Promise.all([
-        supabase.rpc("app_group_busy", { target_group: activeGroupId }),
-        supabase.from("app_member_colors").select("user_id, color").eq("group_id", activeGroupId),
-        supabase.rpc("get_my_group_busy_sharing", { target_group: activeGroupId }),
+        loadGroupBusy(supabase, activeGroupId),
+        loadMemberColors(supabase, activeGroupId),
+        loadMyGroupBusySharing(supabase, activeGroupId),
       ]);
       if (cancelled) return;
       const failure = busy.error ?? colors.error ?? sharing.error;
       if (failure) { showToast(tn("toast.loadBusyFail", { msg: failure.message })); return; }
-      const rows = (busy.data ?? []) as { busy_id: string; member_id: string; busy_start: string; busy_end: string }[];
-      setOtherBusy(rows.filter((row) => row.member_id !== currentUserId).map((row) => {
-        const startDate = new Date(row.busy_start);
-        const start = startDate.getHours() + startDate.getMinutes() / 60;
-        return {
-          id: `busy-${row.busy_id}`, title: "忙碌中", category: "忙碌中", date: getDateKey(startDate),
-          start, end: start + (new Date(row.busy_end).getTime() - startDate.getTime()) / 3_600_000,
-          masked: true, groupId: activeGroupId, ownerId: row.member_id,
-        };
-      }));
-      setChosenColors(Object.fromEntries((colors.data ?? []).map((row) => [row.user_id, row.color])));
+      setOtherBusy(mapOtherBusy(busy.data ?? [], currentUserId, activeGroupId));
+      setChosenColors(mapMemberColors(colors.data));
       setShareBusy(Boolean(sharing.data));
     }
     void loadMemberData();
@@ -1043,7 +889,7 @@ export default function Home() {
 
   async function deleteEvent() {
     if (!editingEventId || !window.confirm(t("confirm.deleteEvent"))) return;
-    const { data, error } = await supabase.from("events").delete().eq("id", editingEventId).select("id");
+    const { data, error } = await deleteUserEvent(supabase, editingEventId);
     if (error || !data?.length) { showToast(t("toast.deleteFail", { msg: error?.message ?? t("common.noDeletePerm") })); return; }
     setUserItems((current) => current.filter((item) => item.id !== editingEventId));
     setModal(null);
@@ -1063,9 +909,9 @@ export default function Home() {
     const fallback = categories.find((item) => item.id !== target.id && item.name !== target.name);
     if (!fallback) { showToast(t("toast.keepOneCategory")); return; }
     if (!window.confirm(t("confirm.deleteCategory", { name: catLabel(target.name), fallback: catLabel(fallback.name) }))) return;
-    const moved = await supabase.from("events").update({ category_id: fallback.id }).eq("category_id", target.id);
+    const moved = await moveEventsToCategory(supabase, target.id, fallback.id);
     if (moved.error) { showToast(t("toast.deleteFail", { msg: moved.error.message })); return; }
-    const { data, error } = await supabase.from("categories").delete().eq("id", target.id).select("id");
+    const { data, error } = await deleteCategoryById(supabase, target.id);
     if (error || !data?.length) { showToast(t("toast.deleteFail", { msg: error?.message ?? t("common.noDeletePerm") })); return; }
     setUserItems((current) => current.map((item) => !item.group && item.category === target.name ? { ...item, category: fallback.name } : item));
     setCategories((current) => current.filter((item) => item.id !== target.id));
@@ -1118,12 +964,12 @@ export default function Home() {
     if (!authData.user) { showToast(t("toast.loginToAddEvent")); return; }
     if (mode === "group" && !editing) {
       if (!activeGroup) { showToast(t("toast.pickGroup")); return; }
-      const { data: savedGroupEvent, error: groupSaveError } = await supabase.from("app_group_events").insert({
+      const { data: savedGroupEvent, error: groupSaveError } = await insertGroupEvent(supabase, {
         group_id: activeGroup.id,
         title,
         start_at: new Date(`${selectedDate}T${eventStart}:00`).toISOString(),
         end_at: new Date(`${selectedDate}T${endClock}:00`).toISOString(),
-      }).select("id").single();
+      });
       if (groupSaveError || !savedGroupEvent) { showToast(t("toast.saveFail", { msg: groupSaveError?.message ?? t("common.noData") })); return; }
       setUserItems((current) => [...current, {
         id: savedGroupEvent.id, title, category: "小組行程", date: selectedDate, start, end,
@@ -1141,12 +987,12 @@ export default function Home() {
       if (lockedIds.includes(editing.id) && !window.confirm(t("confirm.lockedEdit"))) {
         return;
       }
-      const { data, error: updateError } = await supabase.from("events").update({
+      const { data, error: updateError } = await updateUserEvent(supabase, editing.id, {
         category_id: selectedCategory.id,
         title,
         start_at: new Date(`${selectedDate}T${eventStart}:00`).toISOString(),
         end_at: new Date(`${selectedDate}T${endClock}:00`).toISOString(),
-      }).eq("id", editing.id).select("id");
+      });
       if (updateError || !data?.length) { showToast(t("toast.editFail", { msg: updateError?.message ?? t("common.noEditPerm") })); return; }
       setUserItems((current) => current.map((item) => item.id === editing.id
         ? { ...item, title, category: eventCategory, date: selectedDate, start, end } : item));
@@ -1155,14 +1001,14 @@ export default function Home() {
       showToast(t("toast.eventEdited"));
       return;
     }
-    const { data: savedEvent, error } = await supabase.from("events").insert({
+    const { data: savedEvent, error } = await insertUserEvent(supabase, {
       owner_id: authData.user.id,
       category_id: selectedCategory.id,
       title,
       start_at: new Date(`${selectedDate}T${eventStart}:00`).toISOString(),
       end_at: new Date(`${selectedDate}T${endClock}:00`).toISOString(),
       is_group_public: false,
-    }).select("id").single();
+    });
     if (error || !savedEvent) { showToast(t("toast.saveFail", { msg: error?.message ?? t("common.noData") })); return; }
     setUserItems((current) => [...current, {
       id: savedEvent.id, title, category: eventCategory, date: selectedDate, start, end,
@@ -1188,8 +1034,7 @@ export default function Home() {
     if (!authData.user) { showToast(t("toast.loginToAddCategory")); return; }
     const previous = categories.find((item) => item.id === editingCategoryId);
     if (previous) {
-      const { data, error: updateError } = await supabase.from("categories")
-        .update({ name, color: categoryColor }).eq("id", previous.id).select("id");
+      const { data, error: updateError } = await updateCategory(supabase, previous.id, name, categoryColor);
       if (updateError || !data?.length) { showToast(t("toast.editFail", { msg: updateError?.message ?? t("common.noEditPerm") })); return; }
       setCategories((current) => current.map((item) => item.id === previous.id ? { ...item, name, color: categoryColor, softColor: `${categoryColor}1c` } : item));
       setUserItems((current) => current.map((item) => !item.group && item.category === previous.name ? { ...item, category: name } : item));
@@ -1200,9 +1045,7 @@ export default function Home() {
       showToast(t("toast.categoryEdited"));
       return;
     }
-    const { data: savedCategory, error } = await supabase.from("categories").insert({
-      owner_id: authData.user.id, name, color: categoryColor, is_default: false,
-    }).select("id, name, color").single();
+    const { data: savedCategory, error } = await insertCategory(supabase, authData.user.id, name, categoryColor);
     if (error || !savedCategory) {
       showToast(error?.code === "23505" ? t("toast.categoryExists") : t("toast.addCategoryFail", { msg: error?.message ?? t("common.unknownError") }));
       return;
@@ -1225,13 +1068,9 @@ export default function Home() {
     }
     const { data: authData } = await supabase.auth.getUser();
     if (!authData.user) { showToast(t("toast.loginToCreateGroup")); return; }
-    const { data: savedGroup, error } = await supabase.from("groups").insert({
-      name: validation.name, owner_id: authData.user.id,
-    }).select("id, name").single();
+    const { data: savedGroup, error } = await insertGroup(supabase, validation.name, authData.user.id);
     if (error || !savedGroup) { showToast(t("toast.createGroupFail", { msg: error?.message ?? t("common.unknownError") })); return; }
-    const { error: memberError } = await supabase.from("group_members").insert({
-      group_id: savedGroup.id, user_id: authData.user.id, role: "owner",
-    });
+    const { error: memberError } = await insertGroupOwnerMembership(supabase, savedGroup.id, authData.user.id);
     if (memberError) {
       showToast(t("toast.memberAddFail", { msg: memberError.message }));
       return;
@@ -1892,20 +1731,16 @@ export default function Home() {
     const { data: authData } = await supabase.auth.getUser();
     if (!authData.user) { showToast(t("toast.loginToSaveAi")); return; }
     const category = categories.find((entry) => entry.name === item.category) ?? categories[0];
-    const { data, error } = await supabase
-      .from("events")
-      .update({
-        title: item.title,
-        category_id: category?.id ?? null,
-        start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
-        end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
-        is_group_public: false,
-      })
-      .eq("id", target.id)
-      .eq("owner_id", authData.user.id)
-      .eq("start_at", new Date(`${target.date}T${formatTime(target.start)}:00`).toISOString())
-      .eq("end_at", new Date(`${target.date}T${formatTime(target.end)}:00`).toISOString())
-      .select("id");
+    const { data, error } = await replaceConflictingUserEvent(supabase, {
+      id: target.id,
+      ownerId: authData.user.id,
+      expectedStartAt: new Date(`${target.date}T${formatTime(target.start)}:00`).toISOString(),
+      expectedEndAt: new Date(`${target.date}T${formatTime(target.end)}:00`).toISOString(),
+      title: item.title,
+      categoryId: category?.id ?? null,
+      startAt: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
+      endAt: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
+    });
     if (error || !data?.length) {
       showToast(error
         ? t("x.conflictReplacementFail", { msg: error.message })
@@ -2002,7 +1837,7 @@ export default function Home() {
         start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
         end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
       }));
-      const { data: savedGroupRows, error: groupSaveError } = await supabase.from("app_group_events").insert(groupRows).select("id");
+      const { data: savedGroupRows, error: groupSaveError } = await insertGroupEvents(supabase, groupRows);
       if (groupSaveError || !savedGroupRows || savedGroupRows.length !== proposal.length) {
         showToast(t("toast.groupPlanFail", { msg: groupSaveError?.message ?? t("common.countMismatch") }));
         return;
@@ -2030,7 +1865,7 @@ export default function Home() {
         is_group_public: false,
       };
     });
-    const { data: savedRows, error } = await supabase.from("events").insert(rows).select("id");
+    const { data: savedRows, error } = await insertUserEvents(supabase, rows);
     if (error || !savedRows || savedRows.length !== proposal.length) {
       showToast(t("toast.aiPlanFail", { msg: error?.message ?? t("common.countMismatch") }));
       return;
@@ -2085,25 +1920,21 @@ export default function Home() {
 
     const changed: RescheduleMove[] = [];
     for (const movement of pendingReschedule.movements) {
-      const { data, error } = await supabase
-        .from("events")
-        .update({
-          start_at: new Date(`${movement.date}T${formatTime(movement.start)}:00`).toISOString(),
-          end_at: new Date(`${movement.date}T${formatTime(movement.end)}:00`).toISOString(),
-        })
-        .eq("id", movement.item.id)
-        .select("id");
+      const { data, error } = await updateUserEventTimes(
+        supabase,
+        movement.item.id,
+        new Date(`${movement.date}T${formatTime(movement.start)}:00`).toISOString(),
+        new Date(`${movement.date}T${formatTime(movement.end)}:00`).toISOString(),
+      );
       if (error || !data?.length) {
         let rollbackFailed = false;
         for (const previous of [...changed].reverse()) {
-          const { data: rollbackData, error: rollbackError } = await supabase
-            .from("events")
-            .update({
-              start_at: new Date(`${previous.item.date}T${formatTime(previous.item.start)}:00`).toISOString(),
-              end_at: new Date(`${previous.item.date}T${formatTime(previous.item.end)}:00`).toISOString(),
-            })
-            .eq("id", previous.item.id)
-            .select("id");
+          const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
+            supabase,
+            previous.item.id,
+            new Date(`${previous.item.date}T${formatTime(previous.item.start)}:00`).toISOString(),
+            new Date(`${previous.item.date}T${formatTime(previous.item.end)}:00`).toISOString(),
+          );
           rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
         }
         showToast(t("x.rescheduleFail", {
@@ -2125,18 +1956,16 @@ export default function Home() {
         is_group_public: false,
       };
     });
-    const { data: savedRows, error } = await supabase.from("events").insert(rows).select("id");
+    const { data: savedRows, error } = await insertUserEvents(supabase, rows);
     if (error || !savedRows || savedRows.length !== proposal.length) {
       let rollbackFailed = false;
       for (const movement of [...changed].reverse()) {
-        const { data: rollbackData, error: rollbackError } = await supabase
-          .from("events")
-          .update({
-            start_at: new Date(`${movement.item.date}T${formatTime(movement.item.start)}:00`).toISOString(),
-            end_at: new Date(`${movement.item.date}T${formatTime(movement.item.end)}:00`).toISOString(),
-          })
-          .eq("id", movement.item.id)
-          .select("id");
+        const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
+          supabase,
+          movement.item.id,
+          new Date(`${movement.item.date}T${formatTime(movement.item.start)}:00`).toISOString(),
+          new Date(`${movement.item.date}T${formatTime(movement.item.end)}:00`).toISOString(),
+        );
         rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
       }
       showToast(t("x.rescheduleFail", {
@@ -2224,7 +2053,9 @@ export default function Home() {
     const lockWarning = lockedIds.includes(item.id) ? t("confirm.lockedWarn") : "";
     const warning = item.group ? t("confirm.groupWarn") : lockWarning;
     if (!window.confirm(t("confirm.deleteItem", { title: item.title, when, warning }))) return;
-    const { data, error } = await supabase.from(item.group ? "app_group_events" : "events").delete().eq("id", item.id).select("id");
+    const { data, error } = item.group
+      ? await deleteGroupEvent(supabase, item.id)
+      : await deleteUserEvent(supabase, item.id);
     if (error || !data?.length) {
       showToast(t("toast.deleteFail", { msg: error?.message ?? (item.group ? t("common.onlyCreatorDelete") : t("common.noDeletePerm")) }));
       return;
@@ -2265,7 +2096,7 @@ export default function Home() {
     const deletedIds = new Set<string>();
 
     if (personalIds.length > 0) {
-      const { data, error } = await supabase.from("events").delete().in("id", personalIds).select("id");
+      const { data, error } = await deleteUserEvents(supabase, personalIds);
       if (error) {
         showToast(t("x.bulkFail", { msg: error.message }));
         return;
@@ -2274,7 +2105,7 @@ export default function Home() {
     }
 
     if (groupIds.length > 0) {
-      const { data, error } = await supabase.from("app_group_events").delete().in("id", groupIds).select("id");
+      const { data, error } = await deleteGroupEvents(supabase, groupIds);
       if (error) {
         showToast(t("x.bulkGroupFail", { msg: error.message }));
         return;
@@ -2378,11 +2209,7 @@ export default function Home() {
       showToast(validation.message);
       return;
     }
-    const { data, error } = await supabase
-      .from("groups")
-      .update({ name: validation.name })
-      .eq("id", activeGroup.id)
-      .select("id, name");
+    const { data, error } = await renameGroup(supabase, activeGroup.id, validation.name);
     if (error || !data?.length) {
       showToast(t("x.renameFail", { msg: error?.message ?? t("x.renameOwnerOnly") }));
       return;
@@ -2394,8 +2221,7 @@ export default function Home() {
 
   async function chooseMyColor(color: string) {
     if (!activeGroup) return;
-    const { error } = await supabase.from("app_member_colors")
-      .upsert({ group_id: activeGroup.id, user_id: currentUserId, color }, { onConflict: "group_id,user_id" });
+    const { error } = await upsertGroupMemberColor(supabase, activeGroup.id, currentUserId, color);
     if (error) { showToast(t("toast.colorFail", { msg: error.message })); return; }
     setChosenColors((current) => ({ ...current, [currentUserId]: color }));
     showToast(t("toast.colorUpdated"));
@@ -2405,10 +2231,7 @@ export default function Home() {
     if (!activeGroup || !currentUserId) return;
 
     const nextValue = !shareBusy;
-    const { data, error } = await supabase.rpc("set_my_group_busy_sharing", {
-      target_group: activeGroup.id,
-      enabled: nextValue,
-    });
+    const { data, error } = await setGroupBusySharing(supabase, activeGroup.id, nextValue);
 
     if (error) {
       showToast(t("toast.sharingFail", { msg: error.message }));
@@ -2421,7 +2244,7 @@ export default function Home() {
 
   async function copyInvite() {
     if (!activeGroup) return;
-    const { data: code, error } = await supabase.rpc("get_group_invite", { target_group: activeGroup.id });
+    const { data: code, error } = await getGroupInvite(supabase, activeGroup.id);
     if (error || !code) { showToast(t("toast.inviteFail", { msg: error?.message ?? t("common.unknownError") })); return; }
     const link = buildInviteLink(window.location.origin, code as string);
     try {
