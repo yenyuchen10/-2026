@@ -1,0 +1,206 @@
+{
+  "planHash": "f0471f7f9aa3c5b320a83b2d86dd35e05baab3fa38c81b6bc02b72e765e1a771",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-20T19:42:56.9036927Z",
+  "retryCount": 1,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "typescript-typecheck",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "",
+        "durationMs": 3300
+      },
+      {
+        "name": "production-build",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E riri-schedule@0.1.0 build\r\n\u003E next build\r\n\r\n\u25B2 Next.js 16.4.6 (Turbopack)\r\n- Environments: .env.local\r\n\u2713 Running next.config.ts took 29ms\r\n- Cache Components enabled\r\n- Partial Prefetching enabled\r\n\r\n  Creating an optimized production build ...\r\n\u2713 Compiled successfully in 962ms\r\n  Running TypeScript ...\r\n  Finished TypeScript in 1920ms ...\r\n  Collecting page data using 11 workers ...\r\n  Generating static pages using 11 workers (0/10) ...\r\n  Generating static pages using 11 workers (2/10) \r\n  Generating static pages using 11 workers (4/10) \r\n  Generating static pages using 11 workers (7/10) \r\n\u2713 Generating static pages using 11 workers (10/10) in 1334ms\r\n  Finalizing page optimization ...\r\n\r\nRoute (app)\r\n\u250C \u25CB /\r\n\u251C \u25CB /_not-found\r\n\u251C \u0192 /api/ai/butler\r\n\u251C \u0192 /api/mcp\r\n\u251C \u0192 /api/mcp/demo\r\n\u251C \u0192 /api/mcp/proxy\r\n\u251C \u25CB /login\r\n\u2514 \u25CB /register\r\n\r\n\r\n\u0192 Proxy (Middleware)\r\n\r\n\u25CB  (Static)   prerendered as static content\r\n\u0192  (Dynamic)  server-rendered on demand\r\n\r\n",
+        "durationMs": 8247
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E riri-schedule@0.1.0 test:unit\r\n\u003E vitest run\r\n\r\n\r\n RUN  v4.1.12 D:/\u65B0\u4EBA\u5DE5\u667A\u61671\r\n\r\n\r\n Test Files  15 passed (15)\r\n      Tests  117 passed (117)\r\n   Start at  03:41:23\r\n   Duration  1.32s (transform 1.69s, setup 0ms, import 4.11s, tests 416ms, environment 3ms)\r\n\r\n",
+        "durationMs": 2285,
+        "testResults": {
+          "testFramework": "vitest",
+          "runnerDetectedFrom": "package_json",
+          "testsTotal": 117,
+          "testsPassed": 117,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": false
+        }
+      },
+      {
+        "name": "e2e-tests-pass",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E riri-schedule@0.1.0 test:e2e\r\n\u003E playwright test\r\n\r\n[WebServer] npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\nRunning 52 tests using 4 workers\r\n\r\n  ok  2 tests\\e2e\\mcp-api.spec.ts:3:1 \u203A AC-5.2-1 GET /api/mcp returns the live server metadata and tool catalogue (664ms)\r\n[WebServer] Route /login is rendering with server caches disabled. For this navigation, Component Metadata in React DevTools will not accurately reflect what is statically prerenderable and runtime prefetchable. See more info here: https://nextjs.org/docs/messages/cache-bypass-in-dev\r\n  ok  5 tests\\e2e\\mcp-api.spec.ts:20:1 \u203A AC-5.2-2 JSON-RPC initialize, tools/list, and tools/call use the running Next API (248ms)\r\n  ok  6 tests\\e2e\\mcp-api.spec.ts:101:1 \u203A AC-5.2-3 invalid JSON-RPC requests return a protocol error (69ms)\r\n  ok  7 tests\\e2e\\mcp-api.spec.ts:115:1 \u203A AC-5.2-3 malformed JSON keeps the HTTP 400 JSON-RPC parse error (115ms)\r\n  ok  8 tests\\e2e\\mcp-api.spec.ts:132:1 \u203A AC-5.2-4 unauthenticated GET /api/mcp returns an UNAUTHENTICATED envelope (132ms)\r\n  ok  9 tests\\e2e\\mcp-api.spec.ts:145:1 \u203A AC-5.2-4 unauthenticated POST /api/mcp returns the JSON-RPC authentication error (112ms)\r\n  ok 10 tests\\e2e\\mcp-api.spec.ts:158:1 \u203A AC-5.2-4 unauthenticated POST /api/ai/butler returns an UNAUTHENTICATED envelope (388ms)\r\n  ok 11 tests\\e2e\\mcp-api.spec.ts:173:1 \u203A AC-5.2-4 unauthenticated POST /api/mcp/proxy returns an UNAUTHENTICATED envelope (540ms)\r\n  ok 12 tests\\e2e\\mcp-api.spec.ts:188:1 \u203A AC-5.2-5 invalid /api/ai/butler request bodies return VALIDATION_ERROR (85ms)\r\n  ok  3 tests\\e2e\\auth.spec.ts:4:1 \u203A AC-1.1-2 rejects invalid login credentials (2.4s)\r\n  ok 13 tests\\e2e\\mcp-api.spec.ts:204:1 \u203A AC-5.2-5 invalid /api/mcp/proxy request bodies return VALIDATION_ERROR (197ms)\r\n[WebServer] Route / is rendering with server caches disabled. For this navigation, Component Metadata in React DevTools will not accurately reflect what is statically prerenderable and runtime prefetchable. See more info here: https://nextjs.org/docs/messages/cache-bypass-in-dev\r\n  ok 15 tests\\e2e\\mcp-api.spec.ts:220:1 \u203A AC-5.2-4 POST /api/mcp/demo remains publicly accessible without a cookie (697ms)\r\n  ok 14 tests\\e2e\\auth.spec.ts:35:1 \u203A AC-1.1-1 navigates to the calendar after successful login (2.1s)\r\n  ok  4 tests\\e2e\\preferences.spec.ts:10:1 \u203A AC-6.1-1 switches the interface language and restores it after reload (5.8s)\r\n  ok 16 tests\\e2e\\auth.spec.ts:84:1 \u203A AC-1.1-3 validates required fields and email format without sending a request (1.4s)\r\n  ok  1 tests\\e2e\\calendar.spec.ts:76:1 \u203A AC-1.2-2 creates a categorized event in the calendar (6.1s)\r\n  ok 18 tests\\e2e\\auth.spec.ts:104:1 \u203A AC-1.1-3 validates registration password length and confirmation (1.6s)\r\n  ok 20 tests\\e2e\\auth.spec.ts:115:1 \u203A AC-1.1-5 redirects unauthenticated visits to the calendar to login (1.1s)\r\n  ok 19 tests\\e2e\\calendar.spec.ts:92:1 \u203A AC-1.2-1 shows month, date, and weekday in each calendar day header (2.9s)\r\n  ok 17 tests\\e2e\\preferences.spec.ts:25:1 \u203A AC-6.2-1 switches the color theme and restores it after reload (4.6s)\r\n  ok 21 tests\\e2e\\calendar.spec.ts:98:1 \u203A AC-1.2-2 rejects an empty event title (2.4s)\r\n  ok 22 tests\\e2e\\calendar.spec.ts:105:1 \u203A AC-1.2-3 rejects an invalid event time range (2.0s)\r\n  ok 23 tests\\e2e\\calendar.spec.ts:115:1 \u203A AC-1.2-6 selects a date directly and blocks past schedules (1.9s)\r\n  ok 24 tests\\e2e\\calendar.spec.ts:131:1 \u203A AC-1.2-4 hides all events after clearing every category (1.7s)\r\n  ok 25 tests\\e2e\\calendar.spec.ts:140:1 \u203A AC-1.3-2 adds a custom category (1.9s)\r\n  ok 26 tests\\e2e\\calendar.spec.ts:147:1 \u203A AC-1.3-2 rejects a blank custom category name (1.5s)\r\n  ok 27 tests\\e2e\\calendar.spec.ts:153:1 \u203A AC-1.3-3 rejects a duplicate custom category name (1.5s)\r\n  ok 28 tests\\e2e\\calendar.spec.ts:160:1 \n\u2026[truncated]",
+        "durationMs": 79636
+      },
+      {
+        "name": "lint-passes",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E riri-schedule@0.1.0 lint\r\n\u003E eslint\r\n\r\n\r\nD:\\\u65B0\u4EBA\u5DE5\u667A\u61671\\.github\\modernize\\.runtime\\agent-hooks\\guardModernizeDelegation.mjs\r\n    1:8   warning  \u0027crypto\u0027 is defined but never used               @typescript-eslint/no-unused-vars\r\n  214:10  warning  \u0027serializedToolInput\u0027 is defined but never used  @typescript-eslint/no-unused-vars\r\n  225:44  warning  \u0027toolInput\u0027 is defined but never used            @typescript-eslint/no-unused-vars\r\n  426:43  warning  \u0027payload\u0027 is defined but never used              @typescript-eslint/no-unused-vars\r\n\r\nD:\\\u65B0\u4EBA\u5DE5\u667A\u61671\\app\\(auth)\\auth-form.tsx\r\n  85:9  warning  Do not use \u0060window.location.assign()\u0060 to navigate to internal Next.js pages. Use \u0060redirect()\u0060 in the render phase, or \u0060useRouter().push()\u0060 in Client Components\u0027 event handlers instead. See: https://nextjs.org/docs/messages/no-location-assign-relative-destination  @next/next/no-location-assign-relative-destination\r\n\r\nD:\\\u65B0\u4EBA\u5DE5\u667A\u61671\\app\\page.tsx\r\n  203:10  warning  \u0027createInitialItems\u0027 is defined but never used                                                                                                                                                                                                                          @typescript-eslint/no-unused-vars\r\n  258:10  warning  \u0027dataLoading\u0027 is assigned a value but never used                                                                                                                                                                                                                        @typescript-eslint/no-unused-vars\r\n  413:30  warning  Do not use \u0060window.location.assign()\u0060 to navigate to internal Next.js pages. Use \u0060redirect()\u0060 in the render phase, or \u0060useRouter().push()\u0060 in Client Components\u0027 event handlers instead. See: https://nextjs.org/docs/messages/no-location-assign-relative-destination  @next/next/no-location-assign-relative-destination\r\n\r\nD:\\\u65B0\u4EBA\u5DE5\u667A\u61671\\components\\common\\logout-button.tsx\r\n  25:7  warning  Do not use \u0060window.location.assign()\u0060 to navigate to internal Next.js pages. Use \u0060redirect()\u0060 in the render phase, or \u0060useRouter().push()\u0060 in Client Components\u0027 event handlers instead. See: https://nextjs.org/docs/messages/no-location-assign-relative-destination  @next/next/no-location-assign-relative-destination\r\n\r\n\u2716 9 problems (0 errors, 9 warnings)\r\n\r\n",
+        "durationMs": 12114
+      }
+    ],
+    "executions": [
+      {
+        "source": "typescript-typecheck",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npx.CMD",
+        "args": [
+          "tsc",
+          "--noEmit"
+        ],
+        "cwd": "D:\\\u65B0\u4EBA\u5DE5\u667A\u61671",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": null,
+        "nodeVersion": null,
+        "packageManager": null,
+        "packageManagerExecutable": null,
+        "packageManagerVersion": null,
+        "cleanup": {
+          "RootProcessId": 7692,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "production-build",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "build"
+        ],
+        "cwd": "D:\\\u65B0\u4EBA\u5DE5\u667A\u61671",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v24.18.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.16.0",
+        "cleanup": {
+          "RootProcessId": 10548,
+          "Completed": true,
+          "ProcessesObserved": 25,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "test:unit"
+        ],
+        "cwd": "D:\\\u65B0\u4EBA\u5DE5\u667A\u61671",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v24.18.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.16.0",
+        "cleanup": {
+          "RootProcessId": 31256,
+          "Completed": true,
+          "ProcessesObserved": 22,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "e2e-tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "test:e2e"
+        ],
+        "cwd": "D:\\\u65B0\u4EBA\u5DE5\u667A\u61671",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v24.18.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.16.0",
+        "cleanup": {
+          "RootProcessId": 13500,
+          "Completed": true,
+          "ProcessesObserved": 76,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "lint-passes",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "lint"
+        ],
+        "cwd": "D:\\\u65B0\u4EBA\u5DE5\u667A\u61671",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v24.18.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.16.0",
+        "cleanup": {
+          "RootProcessId": 24352,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      }
+    ]
+  }
+}
