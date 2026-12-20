@@ -1,11 +1,8 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  categoryLabel,
-  formatDateLabel,
   formatMonthYear,
-  formatWeekdayLabel,
   getLang,
   translate,
   useLanguage,
@@ -55,11 +52,33 @@ import {
 } from "@/lib/schedules/proposal";
 import { persistPersonalProposal } from "@/lib/schedules/proposal-persistence";
 import { MAX_GROUP_NAME_LENGTH, validateGroupName } from "@/lib/groups";
+import { Icon } from "@/components/common/icon";
 import { LogoutButton } from "@/components/common/logout-button";
+import { MagicLayer } from "@/components/common/magic-layer";
 import { ThemeToggle } from "@/components/common/theme-toggle";
+import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
 import { DeleteGroupButton } from "@/components/features/groups/delete-group-button";
 import { McpExecutionCardList } from "@/components/features/ai-assistant/mcp-tool-cards";
+import {
+  categoryPalette,
+  getHouse,
+  getPaletteScheme,
+  getServerHouse,
+  getServerPaletteScheme,
+  itemColor,
+  memberNeon,
+  neonCardStyle,
+  neonColor,
+  neonSlotForCategory,
+  NEON_GROUP,
+  NEON_MUTED,
+  NEON_PALETTES,
+  MEMBER_NEON_PALETTES,
+  pinkMemberPalette,
+  subscribeToHouse,
+  subscribeToPaletteScheme,
+} from "@/lib/theme";
 import {
   getCalendarDates,
   getDateKey,
@@ -164,87 +183,6 @@ const initialItems: SeedScheduleItem[] = [
 const DAY_START = 6;
 const HOUR_HEIGHT = 66;
 const hours = Array.from({ length: 24 - DAY_START }, (_, index) => index + DAY_START);
-type PaletteScheme = "pink" | "blue";
-const categoryPalette = ["#6c9f91", "#82a99a", "#8ba7b7", "#a5b5aa", "#beb9a8", "#c8b39d", "#a9a7b5"];
-const pinkMemberPalette = ["#84a5d7", "#95a3da", "#a89fda", "#ba9fd5", "#cd9fcb", "#dba0c2", "#e5afc5"];
-
-function getPaletteScheme(): PaletteScheme {
-  return document.documentElement.getAttribute("data-palette") === "blue" ? "blue" : "pink";
-}
-
-function getServerPaletteScheme(): PaletteScheme {
-  return "pink";
-}
-
-function subscribeToPaletteScheme(onChange: () => void) {
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-palette"] });
-  return () => observer.disconnect();
-}
-
-/* 各學院的螢光色（與 globals.css 的 --neon-1 … --neon-7 相同），
-   直接寫在這裡，讓選色圓點和類別小點不依賴 CSS 也一定看得到顏色 */
-type House = "gryffindor" | "ravenclaw" | "hufflepuff" | "slytherin";
-const NEON_PALETTES: Record<House, string[]> = {
-  gryffindor: ["#ffc83d", "#ff5a3c", "#ff4fa3", "#ff9a1f", "#fff36b", "#ff7cf2", "#6bf0ff"],
-  ravenclaw: ["#4fd8ff", "#ffc77a", "#8a8dff", "#3dffe0", "#c68bff", "#a8f0ff", "#ff8fd0"],
-  hufflepuff: ["#ffe14a", "#ffb03a", "#b8ff57", "#ff8a4c", "#fff6a8", "#7dffb3", "#ff9ec7"],
-  slytherin: ["#3dff8a", "#dfe9ff", "#00ffc8", "#b0ff3a", "#7cefff", "#c7b5ff", "#fff27a"],
-};
-
-function getHouse(): House {
-  const root = document.documentElement;
-  const dark = root.getAttribute("data-theme") === "dark";
-  const blue = root.getAttribute("data-palette") === "blue";
-  if (dark) return blue ? "slytherin" : "hufflepuff";
-  return blue ? "ravenclaw" : "gryffindor";
-}
-
-function getServerHouse(): House {
-  return "gryffindor";
-}
-
-function subscribeToHouse(onChange: () => void) {
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
-  return () => observer.disconnect();
-}
-
-function Icon({
-  name,
-  size = 18,
-}: {
-  name: "calendar" | "users" | "settings" | "plus" | "chevron" | "sparkles" | "check" | "close" | "clock" | "search" | "bell" | "arrow" | "dots" | "filter" | "copy" | "sun" | "menu" | "door" | "pencil";
-  size?: number;
-}) {
-  const paths: Record<typeof name, ReactNode> = {
-    calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 11h18" /></>,
-    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
-    settings: <><circle cx="12" cy="12" r="3" /><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z" /></>,
-    plus: <><path d="M12 5v14M5 12h14" /></>,
-    chevron: <path d="m9 18 6-6-6-6" />,
-    sparkles: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z" /><path d="m5 15 .7 1.3L7 17l-1.3.7L5 19l-.7-1.3L3 17l1.3-.7L5 15Z" /></>,
-    check: <path d="m5 12 4 4L19 6" />,
-    close: <><path d="m18 6-12 12M6 6l12 12" /></>,
-    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-    search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
-    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
-    arrow: <><path d="M5 12h14M13 6l6 6-6 6" /></>,
-    dots: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
-    filter: <><path d="M4 6h16M7 12h10M10 18h4" /></>,
-    copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
-    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>,
-    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
-    pencil: <><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></>,
-    door: <><path d="M6 21V10a6 6 0 0 1 12 0v11" /><path d="M3.5 21h17" /><path d="M12 4.2v1.6M9.2 14h.01M12 8.5l.6 1.2 1.3.2-.95.9.25 1.3L12 11.5l-1.2.6.25-1.3-.95-.9 1.3-.2.6-1.2Z" /></>,
-  };
-  return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      {paths[name]}
-    </svg>
-  );
-}
-
 function createInitialItems(anchor: Date): ScheduleItem[] {
   const weekDates = getCalendarDates(anchor, "week");
   return initialItems.map(({ weekday, ...item }) => ({
@@ -275,204 +213,6 @@ function subscribeToClock(onChange: () => void) {
   return () => window.clearInterval(interval);
 }
 
-function itemColor(item: ScheduleItem, categories: Category[], memberColors: Record<string, string> = {}) {
-  if (item.masked) {
-    const color = memberColors[item.ownerId ?? ""] ?? "#c2c0b7";
-    return { color, softColor: `${color}33` };
-  }
-  if (item.group) return { color: "#dfc1bf", softColor: "#f8eff0" };
-  return categories.find((category) => category.name === item.category) ?? {
-    color: "#6bbd9f",
-    softColor: "#eaf5ef",
-  };
-}
-
-/* ---------- 螢光字色：每個學院 7 種亮色（定義在 globals.css 的 --neon-1 … --neon-7） ----------
-   類別原本選的色票（categoryPalette 第 N 個）對應到目前學院的第 N 個螢光色，
-   所以切換學院時同一類別會換成該學院的亮色，但不同類別仍保持不同顏色。 */
-const NEON_SLOTS = 7;
-
-function neonSlotForCategory(category: { name: string; color: string } | undefined, fallbackName: string) {
-  const paletteIndex = category ? categoryPalette.indexOf(category.color.toLowerCase()) : -1;
-  if (paletteIndex >= 0) return paletteIndex + 1;
-  const seed = category?.name ?? fallbackName;
-  let hash = 0;
-  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return (hash % NEON_SLOTS) + 1;
-}
-
-const NEON_GROUP: Record<House, string> = {
-  gryffindor: "#ffd86b",
-  ravenclaw: "#ffc77a",
-  hufflepuff: "#ffe14a",
-  slytherin: "#dfe9ff",
-};
-const NEON_MUTED = "#b8ac8f";
-
-/* 小組成員的螢光色：同樣跟學院配色協調，但刻意避開類別用的 7 種顏色 */
-const MEMBER_NEON_PALETTES: Record<House, string[]> = {
-  gryffindor: ["#ff2e63", "#ffb3c6", "#e8ff4a", "#ff6b00", "#c792ff", "#ffe0a3", "#4dffc3"],
-  ravenclaw: ["#2f7bff", "#e0e8ff", "#ff5a7a", "#5effa0", "#ffde59", "#e8ff5a", "#ff9f6b"],
-  hufflepuff: ["#ff6f61", "#e6ff6b", "#4dd9ff", "#ff5ce1", "#c9a6ff", "#3d8bff", "#ff4d88"],
-  slytherin: ["#39b8ff", "#a0ffd0", "#e2ff8a", "#ff6bd6", "#ffb84d", "#8f7bff", "#ff5c7a"],
-};
-
-// 成員存的是原本色票的色碼，依它在色票中的位置換成目前學院的成員螢光色
-function memberNeon(stored: string | undefined, house: House) {
-  const palette = MEMBER_NEON_PALETTES[house];
-  if (!stored) return palette[0];
-  const value = stored.toLowerCase();
-  let index = pinkMemberPalette.indexOf(value);
-  if (index < 0) index = categoryPalette.indexOf(value);
-  if (index < 0) {
-    let hash = 0;
-    for (const char of value) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-    index = hash % palette.length;
-  }
-  return palette[index % palette.length];
-}
-
-// 回傳實際的螢光色色碼（不依賴 CSS 變數）
-function neonColor(item: Pick<ScheduleItem, "category" | "group" | "masked">, categories: Category[], house: House) {
-  if (item.masked) return NEON_MUTED;
-  if (item.group) return NEON_GROUP[house];
-  const category = categories.find((entry) => entry.name === item.category);
-  return NEON_PALETTES[house][neonSlotForCategory(category, item.category) - 1];
-}
-
-// 行程卡片：iOS 風格的玻璃透明感（毛玻璃 + 淡淡類別色 + 上緣高光），不發光
-function neonCardStyle(neon: string) {
-  return {
-    ["--neon" as string]: neon,
-    color: `color-mix(in srgb, ${neon} 72%, #fff)`,
-    border: "1px solid rgba(255, 255, 255, 0.16)",
-    borderTopColor: "rgba(255, 255, 255, 0.34)",
-    borderRadius: 12,
-    background: `linear-gradient(160deg, rgba(255, 255, 255, 0.16) 0%, ${neon}1f 38%, ${neon}0d 100%)`,
-    backdropFilter: "blur(16px) saturate(170%)",
-    WebkitBackdropFilter: "blur(16px) saturate(170%)",
-    boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.05), inset 3px 0 0 ${neon}cc, 0 8px 24px rgba(0, 0, 0, 0.35)`,
-    textShadow: "0 1px 2px rgba(0, 0, 0, 0.45)",
-    filter: "none",
-  };
-}
-
-/* ---------- 魔法特效層：背景漂浮光點、旋轉魔法陣、點擊火花、魔杖游標光點 ---------- */
-const MAGIC_MOTES = Array.from({ length: 22 }, (_, index) => ({
-  left: (index * 37 + 11) % 100,
-  delay: -((index * 1.7) % 18),
-  duration: 14 + ((index * 5) % 12),
-  size: 2 + ((index * 3) % 4),
-  slot: (index % NEON_SLOTS) + 1,
-  sway: ((index * 13) % 40) - 20,
-}));
-
-function MagicLayer() {
-  const layerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const layer = layerRef.current;
-    if (!layer) return;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduceMotion) return;
-    const finePointer = window.matchMedia("(pointer: fine)").matches;
-
-    const spawn = (className: string, x: number, y: number, style: Record<string, string>, lifetime: number) => {
-      const node = document.createElement("span");
-      node.className = className;
-      node.style.left = `${x}px`;
-      node.style.top = `${y}px`;
-      Object.entries(style).forEach(([key, value]) => node.style.setProperty(key, value));
-      layer.appendChild(node);
-      window.setTimeout(() => node.remove(), lifetime);
-    };
-
-    const onPointerDown = (event: PointerEvent) => {
-      const { clientX: x, clientY: y } = event;
-      const target = event.target instanceof Element ? event.target : null;
-      // 點到行程卡片時，用那張卡片的螢光色施法
-      const card = target?.closest<HTMLElement>(".event-card, .month-event, .upcoming-item");
-      const color = card ? getComputedStyle(card).getPropertyValue("--neon").trim() : "";
-      const tint = color || "var(--neon-1)";
-      spawn("magic-ring", x, y, { "--spark": tint }, 700);
-      spawn("magic-ring magic-ring-late", x, y, { "--spark": tint }, 900);
-      const count = 12;
-      for (let index = 0; index < count; index += 1) {
-        const angle = (Math.PI * 2 * index) / count + Math.random() * 0.4;
-        const distance = 34 + Math.random() * 46;
-        spawn("magic-spark", x, y, {
-          "--dx": `${Math.cos(angle) * distance}px`,
-          "--dy": `${Math.sin(angle) * distance}px`,
-          "--spark": index % 3 === 0 ? "var(--neon-1)" : tint,
-        }, 800);
-      }
-      if (card) {
-        card.classList.remove("is-casting");
-        void card.offsetWidth;
-        card.classList.add("is-casting");
-        window.setTimeout(() => card.classList.remove("is-casting"), 650);
-      }
-    };
-
-    let lastTrail = 0;
-    const onPointerMove = (event: PointerEvent) => {
-      const now = performance.now();
-      if (now - lastTrail < 45) return;
-      lastTrail = now;
-      spawn("magic-trail", event.clientX, event.clientY, {
-        "--spark": `var(--neon-${(Math.floor(now / 90) % NEON_SLOTS) + 1})`,
-        "--drift": `${(Math.random() - 0.5) * 18}px`,
-      }, 900);
-    };
-
-    window.addEventListener("pointerdown", onPointerDown);
-    if (finePointer) window.addEventListener("pointermove", onPointerMove);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointermove", onPointerMove);
-    };
-  }, []);
-
-  return (
-    <>
-    <div className="magic-fx" ref={layerRef} aria-hidden="true" />
-    <div className="magic-backdrop" aria-hidden="true">
-      <svg className="magic-circle" viewBox="0 0 400 400">
-        <circle cx="200" cy="200" r="190" />
-        <circle cx="200" cy="200" r="172" strokeDasharray="2 9" />
-        <circle cx="200" cy="200" r="120" />
-        <polygon points="200,30 347,285 53,285" />
-        <polygon points="200,370 53,115 347,115" />
-        <circle cx="200" cy="200" r="58" strokeDasharray="14 6" />
-        <text>
-          <textPath href="#magic-rune-path" startOffset="0">
-            ᚠ ᚢ ᚦ ᚨ ᚱ ᚲ ᚷ ᚹ ᚺ ᚾ ᛁ ᛃ ᛇ ᛈ ᛉ ᛊ ᛏ ᛒ ᛖ ᛗ ᛚ ᛜ ᛞ ᛟ ✦ ᚠ ᚢ ᚦ ᚨ ᚱ ᚲ ᚷ ᚹ ᚺ ᚾ ᛁ ᛃ ᛇ ᛈ ✦
-          </textPath>
-        </text>
-        <defs>
-          <path id="magic-rune-path" d="M200,19 a181,181 0 1,1 -0.1,0" />
-        </defs>
-      </svg>
-      {MAGIC_MOTES.map((mote, index) => (
-        <span
-          key={index}
-          className="magic-mote"
-          style={{
-            left: `${mote.left}%`,
-            width: mote.size,
-            height: mote.size,
-            animationDelay: `${mote.delay}s`,
-            animationDuration: `${mote.duration}s`,
-            ["--spark" as string]: `var(--neon-${mote.slot})`,
-            ["--sway" as string]: `${mote.sway}px`,
-          }}
-        />
-      ))}
-    </div>
-    </>
-  );
-}
-
 export default function Home() {
   const paletteScheme = useSyncExternalStore(subscribeToPaletteScheme, getPaletteScheme, getServerPaletteScheme);
   const house = useSyncExternalStore(subscribeToHouse, getHouse, getServerHouse);
@@ -486,17 +226,9 @@ export default function Home() {
     root.setProperty("--neon-circle", NEON_PALETTES[house][0]);
   }, [house]);
   const { lang, setLang, t } = useLanguage();
+  const { dateLabel, dateWithYearLabel, weekdayLabel, catLabel, titleOf } = useLocaleHelpers();
   // 掛載時只跑一次的流程（載入資料）使用，永遠取得「當下」的語言
   const tn = (key: TranslationKey, params?: Record<string, string | number>) => translate(getLang(), key, params);
-  const dateLabel = (date: Date) => formatDateLabel(date, lang);
-  const dateWithYearLabel = (date: Date) => lang === "en"
-    ? `${dateLabel(date)}, ${date.getFullYear()}`
-    : `${date.getFullYear()}年${dateLabel(date)}`;
-  const weekdayLabel = (date: Date) => formatWeekdayLabel(date, lang);
-  const catLabel = (name: string) => categoryLabel(name, lang);
-  const titleOf = (item: { title: string; masked?: boolean }) => (
-    item.masked ? t("cat.busy") : item.title.replace(/^[\s•·●▪◦🔒]+/u, "").trim()
-  );
   const memberPalette = paletteScheme === "pink" ? pinkMemberPalette : categoryPalette;
   const [mode, setMode] = useState<AssistantScope>("personal");
   const [groups, setGroups] = useState<GroupInfo[]>([]);
