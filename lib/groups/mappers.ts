@@ -1,5 +1,5 @@
-import { getDateKey } from "@/lib/calendar";
-import type { GroupInfo, ScheduleItem } from "@/lib/schedules/types";
+import { getDateKey } from "../calendar";
+import type { GroupInfo, ScheduleItem } from "../schedules/types";
 
 export type GroupMembershipRow = {
   group_id: string;
