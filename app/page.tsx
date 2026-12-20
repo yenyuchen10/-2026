@@ -53,9 +53,9 @@ import {
 import { persistPersonalProposal } from "@/lib/schedules/proposal-persistence";
 import { MAX_GROUP_NAME_LENGTH, validateGroupName } from "@/lib/groups";
 import { Icon } from "@/components/common/icon";
-import { LogoutButton } from "@/components/common/logout-button";
+import { AppSidebar } from "@/components/common/app-sidebar";
+import { AppTopbar } from "@/components/common/app-topbar";
 import { MagicLayer } from "@/components/common/magic-layer";
-import { ThemeToggle } from "@/components/common/theme-toggle";
 import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
 import { DeleteGroupButton } from "@/components/features/groups/delete-group-button";
@@ -1709,91 +1709,27 @@ export default function Home() {
   return (
     <main className="app-shell">
       <MagicLayer />
-      <aside className="sidebar">
-        <a className="brand" href="#" aria-label={t("brand.home")}>
-          <span className="brand-mark"><Icon name="door" size={20} /></span>
-          <span className="brand-text">
-            <span className="brand-name"><em>Room of</em>Requirement</span>
-            <small className="brand-sub">{t("brand.sub")}</small>
-          </span>
-        </a>
-        <div className="workspace-label">{t("workspace")}</div>
-        <nav className="main-nav" aria-label={t("nav.main")}>
-          <button className={`nav-item ${mode === "personal" ? "selected" : ""}`} onClick={() => switchMode("personal")}>
-            <Icon name="calendar" /><span>{t("nav.personal")}</span>
-          </button>
-          <button className={`nav-item ${mode === "group" ? "selected" : ""}`} onClick={() => switchMode("group")}>
-            <Icon name="users" /><span>{t("nav.group")}</span><span className="nav-count">{groups.length}</span>
-          </button>
-        </nav>
-
-        {mode === "personal" ? (
-          <section className="side-section">
-            <div className="section-heading">
-              <span>{t("side.myCategories")}</span>
-              <button className="icon-button subtle" onClick={() => openCategoryModal()} aria-label={t("side.addCategory")}><Icon name="plus" size={16} /></button>
-            </div>
-            <div className="category-list">
-              {categories.map((category) => (
-                <div key={category.id} style={{ display: "flex", alignItems: "center" }}>
-                  <label className="category-option" style={{ flex: 1 }}>
-                    <input type="checkbox" checked={visibleCategories.includes(category.name)} onChange={() => toggleCategory(category.name)} />
-                    <span className="category-dot" style={{ backgroundColor: neonColors[neonSlotForCategory(category, category.name) - 1] }} />
-                    <span>{catLabel(category.name)}</span>
-                    <span className="category-total">{calendarItems.filter((item) => item.category === category.name).length}</span>
-                  </label>
-                  <button type="button" className="icon-button subtle" onClick={() => openCategoryModal(category)} aria-label={t("side.editCategory", { name: catLabel(category.name) })} title={t("side.editCategoryHint")}><Icon name="dots" size={15} /></button>
-                </div>
-              ))}
-            </div>
-            <button className="add-category" onClick={() => openCategoryModal()}><Icon name="plus" size={15} />{t("side.addCategory")}</button>
-          </section>
-        ) : (
-          <section className="side-section">
-            <div className="section-heading"><span>{t("side.myGroups")}</span><button className="icon-button subtle" onClick={() => setModal("group")} aria-label={t("side.createGroup")}><Icon name="plus" size={16} /></button></div>
-            <div className="group-list">
-              {groups.length === 0 && <p className="group-empty-hint">{t("side.noGroups")}</p>}
-              {groups.map((group, index) => (
-                <button key={group.id} className={`group-option ${activeGroupId === group.id ? "active" : ""}`} onClick={() => setActiveGroupId(group.id)}>
-                  <span className={`group-avatar avatar-${index % 3}`}>{group.name.slice(0, 1)}</span><span>{group.name}</span>
-                  {activeGroupId === group.id && <span className="group-current-dot" />}
-                </button>
-              ))}
-              <button className="add-category" onClick={() => setModal("group")}><Icon name="plus" size={15} />{t("side.createGroup")}</button>
-              <button className="add-category" onClick={() => setModal("join")}><Icon name="users" size={15} />{t("side.joinByLink")}</button>
-            </div>
-          </section>
-        )}
-
-        <div className="sidebar-spacer" />
-        <div className="sidebar-tip">
-          <span className="tip-icon"><Icon name="sparkles" size={17} /></span>
-          <p>{t("side.tip")}</p>
-        </div>
-        <button className="profile-button">
-          <span className="profile-avatar">{userName.slice(0, 1)}</span>
-          <span className="profile-copy"><strong>{userName}</strong><small>{t("side.role")}</small></span>
-          <Icon name="dots" size={18} />
-        </button>
-      </aside>
+      <AppSidebar
+        t={t}
+        mode={mode}
+        groups={groups}
+        activeGroupId={activeGroupId}
+        setActiveGroupId={setActiveGroupId}
+        categories={categories}
+        visibleCategories={visibleCategories}
+        calendarItems={calendarItems}
+        neonColors={neonColors}
+        neonSlotForCategory={neonSlotForCategory}
+        catLabel={catLabel}
+        toggleCategory={toggleCategory}
+        openCategoryModal={openCategoryModal}
+        setModal={setModal}
+        switchMode={switchMode}
+        userName={userName}
+      />
 
       <section className="workspace">
-        <header className="topbar">
-          <div className="breadcrumb"><span>{t("workspace")}</span><Icon name="chevron" size={14} /><strong>{mode === "group" ? activeGroupName : t("nav.personal")}</strong></div>
-          <div className="topbar-actions">
-            <ThemeToggle />
-            <div className="lang-switch" role="group" aria-label={t("lang.switch")}>
-              <button type="button" lang="zh-Hant" aria-pressed={lang === "zh"} className={lang === "zh" ? "is-selected" : ""} onClick={() => setLang("zh")}>中文</button>
-              <button type="button" lang="en" aria-pressed={lang === "en"} className={lang === "en" ? "is-selected" : ""} onClick={() => setLang("en")}>EN</button>
-            </div>
-            <span className="demo-badge"><span />{t("topbar.demo")}</span>
-            <button className="icon-button top-icon" aria-label={t("topbar.search")}><Icon name="search" /></button>
-            <button className="icon-button top-icon notification-button" aria-label={t("topbar.notifications")}><Icon name="bell" /><i /></button>
-            <span className="top-divider" />
-            <button className="profile-avatar top-avatar" aria-label={t("topbar.profile")}>{userName.slice(0, 1)}</button>
-            <LogoutButton />
-          </div>
-        </header>
+        <AppTopbar t={t} lang={lang} setLang={setLang} mode={mode} activeGroupName={activeGroupName} userName={userName} />
 
         <div className="page-content">
           <div className="page-heading">
