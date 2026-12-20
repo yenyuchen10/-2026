@@ -57,6 +57,8 @@ import { AppSidebar } from "@/components/common/app-sidebar";
 import { AppTopbar } from "@/components/common/app-topbar";
 import { CalendarGrid } from "@/components/features/calendar/calendar-grid";
 import { CalendarToolbar } from "@/components/features/calendar/calendar-toolbar";
+import { GroupEmptyState } from "@/components/features/groups/group-empty-state";
+import { GroupMembersPanel } from "@/components/features/groups/group-members-panel";
 import { MagicLayer } from "@/components/common/magic-layer";
 import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
@@ -1850,61 +1852,23 @@ export default function Home() {
           )}
 
           {mode === "group" && !activeGroup ? (
-            <section className="group-empty-state">
-              <span className="group-empty-icon"><Icon name="users" size={24} /></span>
-              <h2>{t("empty.title")}</h2>
-              <p>{t("empty.body")}</p>
-              <button className="button primary" onClick={() => setModal("group")}><Icon name="plus" size={16} />{t("side.createGroup")}</button>
-              <button className="button secondary" onClick={() => setModal("join")}><Icon name="users" size={16} />{t("side.joinByLink")}</button>
-            </section>
+            <GroupEmptyState t={t} setModal={setModal} />
           ) : (
           <>
           {mode === "group" && activeGroup && (
-            <section aria-label={t("members.label")} className="group-members">
-              <strong>{t("members.label")} <span>{activeGroup.members.length}</span></strong>
-              <div className="member-list">
-                {activeGroup.members.map((member) => (
-                  <span className="member-chip" key={`${activeGroup.id}-${member.id}`}>
-                    <span className="member-avatar" style={{ background: memberNeonColors[member.id], color: "#0a0908", boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35)", fontWeight: 700 }}>{member.name.slice(0, 1)}</span>
-                    {member.name}{member.id === currentUserId ? t("members.me") : ""}
-                  </span>
-                ))}
-              </div>
-              <div
-                aria-label={t("members.shareAria")}
-                style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto", fontSize: 11 }}
-              >
-                <span>{t("members.share")}</span>
-                <button
-                  type="button"
-                  aria-pressed={shareBusy}
-                  onClick={() => void toggleBusySharing()}
-                  className={`color-choice ${shareBusy ? "color-selected" : ""}`}
-                  style={{
-                    borderRadius: 18,
-                    padding: "4px 10px",
-                    width: "auto",
-                    minWidth: 58,
-                    height: 28,
-                    background: shareBusy ? "var(--group-share-active, #6c9b83)" : "var(--group-share-inactive, #e5e7eb)",
-                    color: shareBusy ? "var(--group-share-active-color, #fff)" : "var(--group-share-inactive-color, #555)",
-                    border: "none",
-                    cursor: "pointer",
-                    fontSize: 11,
-                  }}
-                >
-                  {shareBusy ? t("members.on") : t("members.off")}
-                </button>
-              </div>
-              <div aria-label={t("members.myColor")} style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                <span style={{ fontSize: 10 }}>{t("members.myColor")}</span>
-                {memberPalette.map((color, index) => {
-                  const neon = MEMBER_NEON_PALETTES[house][index % MEMBER_NEON_PALETTES[house].length];
-                  const selected = memberColors[currentUserId] === color;
-                  return <button type="button" key={color} aria-label={t("members.myColorAria", { color })} aria-pressed={selected} className={`color-choice ${selected ? "color-selected" : ""}`} style={{ backgroundColor: neon, borderColor: "#0a0908", width: 20, height: 20, boxShadow: selected ? `0 0 0 2px rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.5)` : `0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.45)` }} onClick={() => chooseMyColor(color)} />;
-                })}
-              </div>
-            </section>
+            <GroupMembersPanel
+              t={t}
+              activeGroup={activeGroup}
+              memberNeonColors={memberNeonColors}
+              currentUserId={currentUserId}
+              shareBusy={shareBusy}
+              toggleBusySharing={toggleBusySharing}
+              memberPalette={memberPalette}
+              MEMBER_NEON_PALETTES={MEMBER_NEON_PALETTES}
+              house={house}
+              memberColors={memberColors}
+              chooseMyColor={chooseMyColor}
+            />
           )}
           <CalendarGrid
             t={t}
