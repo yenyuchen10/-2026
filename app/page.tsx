@@ -65,11 +65,13 @@ import { GroupMembersPanel } from "@/components/features/groups/group-members-pa
 import { JoinModal } from "@/components/features/groups/join-modal";
 import { RenameGroupModal } from "@/components/features/groups/rename-group-modal";
 import { PersonaModal } from "@/components/features/ai-assistant/persona-modal";
+import { AssistantHeader } from "@/components/features/ai-assistant/assistant-header";
+import { AssistantInput } from "@/components/features/ai-assistant/assistant-input";
+import { AssistantMessages } from "@/components/features/ai-assistant/assistant-messages";
 import { MagicLayer } from "@/components/common/magic-layer";
 import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
 import { DeleteGroupButton } from "@/components/features/groups/delete-group-button";
-import { McpExecutionCardList } from "@/components/features/ai-assistant/mcp-tool-cards";
 import {
   categoryPalette,
   getHouse,
@@ -368,6 +370,22 @@ export default function Home() {
     setPendingReschedule(null);
     setPendingSlotConflict(null);
     setReplacementTarget(null);
+  }
+
+  function closeAssistant() {
+    setAssistantOpen(false);
+  }
+
+  function switchAssistantToPersonal() {
+    switchMode("personal");
+  }
+
+  function switchAssistantToGroup() {
+    switchMode("group");
+  }
+
+  function toggleMcpTrace() {
+    setMcpTraceOpen((open) => !open);
   }
 
   // 在同一個分頁貼上邀請連結時，只有 # 後面改變，需要重新載入才會處理
@@ -1930,66 +1948,30 @@ export default function Home() {
 
       {assistantOpen ? (
         <aside className="assistant-panel">
-          <div className="assistant-head">
-            <div className="assistant-title" style={{ minWidth: 0 }}>
-              <span className="assistant-mark" style={{ flexShrink: 0 }}><Icon name="sparkles" size={19} /></span>
-              <div style={{ minWidth: 0 }}>
-                <strong style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{persona.name}</strong>
-                <small style={{ whiteSpace: "nowrap" }}>{t("ai.strict", { tone: TONE_LABELS[persona.tone], n: persona.strictness })}</small>
-              </div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-              <button type="button" className="button secondary" style={{ whiteSpace: "nowrap", padding: "6px 10px" }} onClick={openPersonaPicker}>{t("ai.persona")}</button>
-              <button className="icon-button subtle" onClick={() => setAssistantOpen(false)} aria-label={t("ai.close")}><Icon name="close" size={18} /></button>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="assistant-persona-current"
-            aria-label={t("x.currentPersona", { name: persona.name })}
-            aria-haspopup="dialog"
-            onClick={openPersonaPicker}
+          <AssistantHeader
+            t={t}
+            persona={persona}
+            mode={mode}
+            TONE_LABELS={TONE_LABELS}
+            openPersonaPicker={openPersonaPicker}
+            onClose={closeAssistant}
+            switchToPersonalMode={switchAssistantToPersonal}
+            switchToGroupMode={switchAssistantToGroup}
+          />
+          <AssistantMessages
+            t={t}
+            userName={userName}
+            persona={persona}
+            dateLabel={dateLabel}
+            weekdayLabel={weekdayLabel}
+            parseDateKey={parseDateKey}
+            todayKey={todayKey}
+            periodGuide={PERIOD_GUIDE}
+            mcpRecords={mcpRecords}
+            mcpTraceOpen={mcpTraceOpen}
+            onToggleMcpTrace={toggleMcpTrace}
+            messages={messages}
           >
-            {persona.name}
-          </button>
-          <div className="assistant-mode-bar" role="group" aria-label={t("ai.chatScope")}>
-            <button
-              type="button"
-              className={`mode-pill ${mode === "personal" ? "active" : ""}`}
-              aria-pressed={mode === "personal"}
-              onClick={() => switchMode("personal")}
-            >
-              {t("nav.personal")}
-            </button>
-            <button
-              type="button"
-              className={`mode-pill ${mode === "group" ? "active" : ""}`}
-              aria-pressed={mode === "group"}
-              onClick={() => switchMode("group")}
-            >
-              {t("nav.group")}
-            </button>
-          </div>
-          <div className="assistant-content">
-            <div className="assistant-welcome">
-              <div className="welcome-sparkle"><Icon name="sparkles" size={21} /></div>
-              <h2>{t("ai.greet", { name: userName })}<br />{t("ai.intro", { persona: persona.name })}</h2>
-              <p><strong>{t("x.todayLabel")}</strong>{t("x.todayLine", { date: dateLabel(parseDateKey(todayKey)), wd: weekdayLabel(parseDateKey(todayKey)) })}</p>
-              <p>{t("ai.welcomeBody")}</p>
-              <p><strong>{t("ai.periodTitle")}</strong>{PERIOD_GUIDE}{t("ai.periodTail")}</p>
-            </div>
-            <McpExecutionCardList
-              records={mcpRecords}
-              open={mcpTraceOpen}
-              onToggle={() => setMcpTraceOpen((open) => !open)}
-            />
-            {messages.map((message, index) => (
-              <div className={index % 2 === 0 ? "chat-user" : "chat-assistant"} key={`${index}-${message}`}>
-                {message.split("\n").map((line, lineIndex) => (
-                  <div key={lineIndex}>{line || "\u00A0"}</div>
-                ))}
-              </div>
-            ))}
             {pendingSlotConflict && (
               <div className="proposal-card" role="alert">
                 <div className="proposal-heading"><span>{t("x.slotConflictTitle")}</span></div>
@@ -2327,13 +2309,8 @@ export default function Home() {
               <button type="button" onClick={openQuickScheduleForm}>{t("x.qSchedule")} <Icon name="arrow" size={14} /></button>
               <button type="button" onClick={openQuickAvailabilityForm}>{t("x.qAvail")} <Icon name="arrow" size={14} /></button>
             </div>
-          </div>
-          <form className="assistant-input-area" onSubmit={sendMessage}>
-            <label className="sr-only" htmlFor="assistant-prompt">{t("ai.promptLabel")}</label>
-            <textarea id="assistant-prompt" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t("ai.placeholder")} rows={2} />
-            <div className="input-bottom"><span>{t("x.enterNewline")}</span><button type="submit" disabled={!draft.trim()} aria-label={t("ai.send")}><Icon name="arrow" size={17} /></button></div>
-          </form>
-          <div className="assistant-disclaimer">{t("ai.disclaimer")}</div>
+          </AssistantMessages>
+          <AssistantInput t={t} draft={draft} setDraft={setDraft} onSubmit={sendMessage} />
         </aside>
       ) : (
         <button className="assistant-fab" onClick={() => setAssistantOpen(true)}><Icon name="sparkles" size={18} />{t("ai.fab")}</button>
