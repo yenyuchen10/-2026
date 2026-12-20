@@ -72,6 +72,9 @@ import { DeleteCandidatesCard } from "@/components/features/ai-assistant/delete-
 import { ProposalCard } from "@/components/features/ai-assistant/proposal-card";
 import { RescheduleConfirmCard } from "@/components/features/ai-assistant/reschedule-confirm-card";
 import { SlotConflictCard } from "@/components/features/ai-assistant/slot-conflict-card";
+import { QuickStudyForm } from "@/components/features/ai-assistant/quick-study-form";
+import { QuickScheduleForm, type QuickScheduleRow } from "@/components/features/ai-assistant/quick-schedule-form";
+import { QuickAvailabilityForm, type AvailabilityScope } from "@/components/features/ai-assistant/quick-availability-form";
 import { MagicLayer } from "@/components/common/magic-layer";
 import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
@@ -352,16 +355,14 @@ export default function Home() {
   const [fixedIds, setFixedIds] = useState<string[]>([]);
   const [pendingReschedule, setPendingReschedule] = useState<PendingReschedule | null>(null);
   const [quickForm, setQuickForm] = useState<"study" | "schedule" | "availability" | null>(null);
-  const [availScope, setAvailScope] = useState<
-    "this-week" | "next-week" | "today" | "tomorrow" | "this-month" | "next-month" | "this-year" | "next-year"
-  >("this-week");
+  const [availScope, setAvailScope] = useState<AvailabilityScope>("this-week");
   const [availDuration, setAvailDuration] = useState(2);
   const [availPeriod, setAvailPeriod] = useState("不限");
   const [studySubject, setStudySubject] = useState("");
   const [studyExamDate, setStudyExamDate] = useState("");
   const [studyChapters, setStudyChapters] = useState("8");
   const [studySessionHours, setStudySessionHours] = useState(1);
-  const [quickRows, setQuickRows] = useState<Array<{ title: string; date: string; period: string; duration: number }>>([
+  const [quickRows, setQuickRows] = useState<QuickScheduleRow[]>([
     { title: "", date: "", period: "下午", duration: 2 },
     { title: "", date: "", period: "晚上", duration: 1 },
   ]);
@@ -1004,6 +1005,29 @@ export default function Home() {
     setAvailDuration(2);
     setAvailPeriod("不限");
     setQuickForm("availability");
+  }
+
+  function closeQuickForm() {
+    setQuickForm(null);
+  }
+
+  function updateQuickRow(index: number, change: Partial<QuickScheduleRow>) {
+    setQuickRows((previous) => previous.map((row, rowIndex) => (
+      rowIndex === index ? { ...row, ...change } : row
+    )));
+  }
+
+  function removeQuickRow(index: number) {
+    setQuickRows((previous) => previous.filter((_, rowIndex) => rowIndex !== index));
+  }
+
+  function addQuickRow() {
+    setQuickRows((previous) => [...previous, {
+      title: "",
+      date: previous[0]?.date || todayKey,
+      period: "下午",
+      duration: 1,
+    }]);
   }
 
   async function submitQuickAvailabilityForm(event: FormEvent<HTMLFormElement>) {
@@ -2074,110 +2098,47 @@ export default function Home() {
             )}
             <div ref={chatEndRef} />
             {quickForm === "study" && (
-              <form className="proposal-card" onSubmit={submitQuickStudyForm}>
-                <div className="proposal-heading"><span><Icon name="sparkles" size={16} />{t("x.qStudy")}</span><button type="button" onClick={() => setQuickForm(null)} aria-label={t("x.closeForm")}><Icon name="close" size={15} /></button></div>
-                <div className="proposal-row">
-                  <div style={{ width: "100%", display: "grid", gap: 6 }}>
-                    <input aria-label={t("x.subjectAria")} className="proposal-input" value={studySubject} onChange={(e) => setStudySubject(e.target.value)} placeholder={t("x.subjectPh")} autoFocus />
-                    <div className="proposal-fields">
-                      <input aria-label={t("x.examDateAria")} className="proposal-input" type="date" min={todayKey} value={studyExamDate} onChange={(e) => setStudyExamDate(e.target.value)} />
-                      <input aria-label={t("x.chaptersAria")} className="proposal-input" value={studyChapters} onChange={(e) => setStudyChapters(e.target.value)} placeholder={t("x.chaptersPh")} />
-                    </div>
-                    <div className="proposal-fields">
-                      <select aria-label={t("x.hoursAria")} className="proposal-input" value={studySessionHours} onChange={(e) => setStudySessionHours(Number(e.target.value))}>
-                        <option value={1}>{t("x.perSession", { n: 1 })}</option>
-                        <option value={1.5}>{t("x.perSession", { n: 1.5 })}</option>
-                        <option value={2}>{t("x.perSession", { n: 2 })}</option>
-                        <option value={3}>{t("x.perSession", { n: 3 })}</option>
-                      </select>
-                      <select aria-label={t("ai.persona")} className="proposal-input" value={personaStore.activeId} onChange={(e) => selectPersona(e.target.value)}>
-                        {personaStore.personas.map((item) => (
-                          <option key={item.id} value={item.id}>{item.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </div>
-                <div className="proposal-actions">
-                  <button type="button" className="proposal-cancel" onClick={() => setQuickForm(null)}>{t("common.cancel")}</button>
-                  <button type="submit" className="proposal-confirm"><Icon name="check" size={15} />{t("x.genStudy")}</button>
-                </div>
-              </form>
+              <QuickStudyForm
+                t={t}
+                studySubject={studySubject}
+                setStudySubject={setStudySubject}
+                studyExamDate={studyExamDate}
+                setStudyExamDate={setStudyExamDate}
+                studyChapters={studyChapters}
+                setStudyChapters={setStudyChapters}
+                studySessionHours={studySessionHours}
+                setStudySessionHours={setStudySessionHours}
+                todayKey={todayKey}
+                personaStore={personaStore}
+                selectPersona={selectPersona}
+                onClose={closeQuickForm}
+                onSubmit={submitQuickStudyForm}
+              />
             )}
             {quickForm === "schedule" && (
-              <form className="proposal-card" onSubmit={submitQuickScheduleForm}>
-                <div className="proposal-heading"><span><Icon name="sparkles" size={16} />{t("x.quickSchedTitle")}</span><button type="button" onClick={() => setQuickForm(null)} aria-label={t("common.close")}><Icon name="close" size={15} /></button></div>
-                <p className="proposal-note">{t("x.quickSchedNote")}</p>
-                {quickRows.map((row, idx) => (
-                  <div className="proposal-row" key={idx}>
-                    <div style={{ width: "100%", display: "grid", gap: 5 }}>
-                      <div style={{ display: "flex", gap: 4 }}>
-                        <input aria-label={t("x.itemAria", { n: idx + 1 })} className="proposal-input" value={row.title} onChange={(e) => setQuickRows((prev) => prev.map((r, i) => i === idx ? { ...r, title: e.target.value } : r))} placeholder={idx === 0 ? t("x.itemPh1") : t("x.itemPh2")} />
-                        {quickRows.length > 1 && <button type="button" className="icon-button subtle" aria-label={t("x.removeRow")} onClick={() => setQuickRows((prev) => prev.filter((_, i) => i !== idx))}><Icon name="close" size={13} /></button>}
-                      </div>
-                      <div className="proposal-fields">
-                        <input aria-label={t("form.date")} className="proposal-input" type="date" min={todayKey} value={row.date} onChange={(e) => setQuickRows((prev) => prev.map((r, i) => i === idx ? { ...r, date: e.target.value } : r))} />
-                        <select aria-label={t("x.periodAria")} className="proposal-input" value={row.period} onChange={(e) => setQuickRows((prev) => prev.map((r, i) => i === idx ? { ...r, period: e.target.value } : r))}>
-                          <option value="上午">{t("x.morning")}</option>
-                          <option value="下午">{t("x.afternoon")}</option>
-                          <option value="晚上">{t("x.evening")}</option>
-                          <option value="不限">{t("x.anytime")}</option>
-                        </select>
-                        <select aria-label={t("x.durationAria")} className="proposal-input" value={row.duration} onChange={(e) => setQuickRows((prev) => prev.map((r, i) => i === idx ? { ...r, duration: Number(e.target.value) } : r))}>
-                          <option value={0.5}>{t("x.hours", { n: 0.5 })}</option>
-                          <option value={1}>{t("x.hours", { n: 1 })}</option>
-                          <option value={1.5}>{t("x.hours", { n: 1.5 })}</option>
-                          <option value={2}>{t("x.hours", { n: 2 })}</option>
-                          <option value={3}>{t("x.hours", { n: 3 })}</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                <div className="proposal-actions">
-                  <button type="button" className="proposal-cancel" onClick={() => setQuickRows((prev) => [...prev, { title: "", date: prev[0]?.date || todayKey, period: "下午", duration: 1 }])}>{t("x.addRow")}</button>
-                  <button type="submit" className="proposal-confirm"><Icon name="check" size={15} />{t("x.genSchedule")}</button>
-                </div>
-              </form>
+              <QuickScheduleForm
+                t={t}
+                quickRows={quickRows}
+                todayKey={todayKey}
+                updateQuickRow={updateQuickRow}
+                removeQuickRow={removeQuickRow}
+                addQuickRow={addQuickRow}
+                onClose={closeQuickForm}
+                onSubmit={submitQuickScheduleForm}
+              />
             )}
             {quickForm === "availability" && (
-              <form className="proposal-card" onSubmit={submitQuickAvailabilityForm}>
-                <div className="proposal-heading"><span><Icon name="sparkles" size={16} />{t("x.availTitle")}</span><button type="button" onClick={() => setQuickForm(null)} aria-label={t("common.close")}><Icon name="close" size={15} /></button></div>
-                <div className="proposal-row">
-                  <div style={{ width: "100%", display: "grid", gap: 6 }}>
-                    <div className="proposal-fields">
-                      <select aria-label={t("x.scopeAria")} className="proposal-input" value={availScope} onChange={(e) => setAvailScope(e.target.value as typeof availScope)}>
-                        <option value="today">{t("cal.today")}</option>
-                        <option value="tomorrow">{t("x.tomorrow")}</option>
-                        <option value="this-week">{t("x.thisWeek")}</option>
-                        <option value="next-week">{t("x.nextWeek")}</option>
-                        <option value="this-month">{t("x.thisMonth")}</option>
-                        <option value="next-month">{t("x.nextMonth")}</option>
-                        <option value="this-year">{t("x.thisYear")}</option>
-                        <option value="next-year">{t("x.nextYear")}</option>
-                      </select>
-                      <select aria-label={t("x.periodPrefAria")} className="proposal-input" value={availPeriod} onChange={(e) => setAvailPeriod(e.target.value)}>
-                        <option value="不限">{t("x.allDay")}</option>
-                        <option value="上午">{t("x.morning")}</option>
-                        <option value="下午">{t("x.afternoon")}</option>
-                        <option value="晚上">{t("x.evening")}</option>
-                      </select>
-                      <select aria-label={t("x.needHoursAria")} className="proposal-input" value={availDuration} onChange={(e) => setAvailDuration(Number(e.target.value))}>
-                        <option value={0.5}>{t("x.hours", { n: 0.5 })}</option>
-                        <option value={1}>{t("x.hours", { n: 1 })}</option>
-                        <option value={1.5}>{t("x.hours", { n: 1.5 })}</option>
-                        <option value={2}>{t("x.hours", { n: 2 })}</option>
-                        <option value={3}>{t("x.hours", { n: 3 })}</option>
-                        <option value={4}>{t("x.hours", { n: 4 })}</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-                <div className="proposal-actions">
-                  <button type="button" className="proposal-cancel" onClick={() => setQuickForm(null)}>{t("common.cancel")}</button>
-                  <button type="submit" className="proposal-confirm"><Icon name="check" size={15} />{t("x.searchSlots")}</button>
-                </div>
-              </form>
+              <QuickAvailabilityForm
+                t={t}
+                availScope={availScope}
+                setAvailScope={setAvailScope}
+                availPeriod={availPeriod}
+                setAvailPeriod={setAvailPeriod}
+                availDuration={availDuration}
+                setAvailDuration={setAvailDuration}
+                onClose={closeQuickForm}
+                onSubmit={submitQuickAvailabilityForm}
+              />
             )}
             <div className="suggestions">
               <span>{t("x.quickStart")}</span>
