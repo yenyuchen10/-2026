@@ -68,6 +68,10 @@ import { PersonaModal } from "@/components/features/ai-assistant/persona-modal";
 import { AssistantHeader } from "@/components/features/ai-assistant/assistant-header";
 import { AssistantInput } from "@/components/features/ai-assistant/assistant-input";
 import { AssistantMessages } from "@/components/features/ai-assistant/assistant-messages";
+import { DeleteCandidatesCard } from "@/components/features/ai-assistant/delete-candidates-card";
+import { ProposalCard } from "@/components/features/ai-assistant/proposal-card";
+import { RescheduleConfirmCard } from "@/components/features/ai-assistant/reschedule-confirm-card";
+import { SlotConflictCard } from "@/components/features/ai-assistant/slot-conflict-card";
 import { MagicLayer } from "@/components/common/magic-layer";
 import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
@@ -1716,6 +1720,26 @@ export default function Home() {
     });
   }
 
+  function removeProposalRow(index: number, repeatSeriesId: string | undefined) {
+    if (repeatSeriesId) {
+      setProposal((current) => current?.filter((entry) => entry.repeatSeriesId !== repeatSeriesId) ?? null);
+      return;
+    }
+    removeProposal(index);
+  }
+
+  function cancelSlotConflict() {
+    setPendingSlotConflict(null);
+  }
+
+  function cancelPendingReschedule() {
+    setPendingReschedule(null);
+  }
+
+  function closeDeleteCandidates() {
+    setDeleteCandidates(null);
+  }
+
   function savePersonaSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const { store: nextStore, saved } = upsertSavedPersona(personaStore, personaDraft, editingPersonaId);
@@ -1973,228 +1997,80 @@ export default function Home() {
             messages={messages}
           >
             {pendingSlotConflict && (
-              <div className="proposal-card" role="alert">
-                <div className="proposal-heading"><span>{t("x.slotConflictTitle")}</span></div>
-                <p className="proposal-note">{t(mode === "group" ? "x.groupSlotConflictOptions" : "x.slotConflictOptions")}</p>
-                <div className="proposal-table-wrap">
-                  <table className="proposal-summary-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">{t("proposal.tableDate")}</th>
-                        <th scope="col">{t("proposal.tableEvent")}</th>
-                        <th scope="col">{t("proposal.tableTime")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pendingSlotConflict.conflicts.map((item) => (
-                        <tr key={item.id}>
-                          <td>{dateWithYearLabel(parseDateKey(item.date))}（{weekdayLabel(parseDateKey(item.date))}）</td>
-                          <td>{titleOf(item)}</td>
-                          <td>{formatTime(item.start)}–{formatTime(item.end)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="proposal-table-wrap">
-                  <table className="proposal-summary-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">{t("proposal.tableDate")}</th>
-                        <th scope="col">{t("proposal.tableTime")}</th>
-                        <th scope="col">{t("proposal.tableAction")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pendingSlotConflict.alternatives.map((alternative, index) => (
-                        <tr key={`${alternative.proposal.date}-${alternative.proposal.start}-${index}`}>
-                          <td>{dateWithYearLabel(parseDateKey(alternative.proposal.date))}（{weekdayLabel(parseDateKey(alternative.proposal.date))}）</td>
-                          <td>{formatTime(alternative.proposal.start)}–{formatTime(alternative.proposal.end)}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="proposal-cancel"
-                              onClick={() => chooseConflictAlternative(alternative)}
-                            >
-                              {t("x.slotChoose")}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {pendingSlotConflict.alternatives.length === 0 && (
-                  <p className="proposal-note">{t("x.slotNoAlternatives")}</p>
-                )}
-                {!pendingSlotConflict.canReplace && (
-                  <p className="proposal-note">{t(mode === "group" ? "x.groupSlotCannotReplace" : "x.slotCannotReplace")}</p>
-                )}
-                <div className="proposal-actions">
-                  {pendingSlotConflict.canReplace && (
-                    <button className="proposal-confirm" onClick={keepRequestedConflictTime}>
-                      {t("x.slotReplace")}
-                    </button>
-                  )}
-                  <button className="proposal-cancel" onClick={() => setPendingSlotConflict(null)}>
-                    {t("proposal.cancel")}
-                  </button>
-                </div>
-              </div>
+              <SlotConflictCard
+                t={t}
+                mode={mode}
+                pendingSlotConflict={pendingSlotConflict}
+                dateWithYearLabel={dateWithYearLabel}
+                parseDateKey={parseDateKey}
+                weekdayLabel={weekdayLabel}
+                titleOf={titleOf}
+                formatTime={formatTime}
+                chooseConflictAlternative={chooseConflictAlternative}
+                keepRequestedConflictTime={keepRequestedConflictTime}
+                cancelSlotConflict={cancelSlotConflict}
+              />
             )}
             {proposal && (
-              <div className="proposal-card">
-                <div className="proposal-heading"><span><Icon name="sparkles" size={16} />{t("proposal.title")}</span><button onClick={cancelProposal} aria-label={t("proposal.cancelAria")}><Icon name="close" size={15} /></button></div>
-                <p className="proposal-note">{t("proposal.note")}</p>
-                {replacementTarget && (
-                  <p className="proposal-note">
-                    {t("x.replacementNotice", { title: titleOf(replacementTarget) })}
-                  </p>
-                )}
-                {proposal.some((item) => item.fixed) && <p className="proposal-note">{t("proposal.fixedHorizon")}</p>}
-                <div className="proposal-table-wrap">
-                  <table className="proposal-summary-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">{t("proposal.tableDate")}</th>
-                        <th scope="col">{t("proposal.tableEvent")}</th>
-                        <th scope="col">{t("proposal.tableTime")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {proposal.map((item, index) => {
-                        const series = item.repeatSeriesId
-                          ? longRepeatSeries.get(item.repeatSeriesId)
-                          : undefined;
-                        if (series && index !== series.indices[0]) return null;
-                        const first = series?.items[0] ?? item;
-                        const last = series?.items.at(-1) ?? item;
-                        const dateRange = series
-                          ? `${dateWithYearLabel(parseDateKey(first.date))}（${weekdayLabel(parseDateKey(first.date))}）–${dateWithYearLabel(parseDateKey(last.date))}（${weekdayLabel(parseDateKey(last.date))}）`
-                          : item.date
-                            ? `${dateWithYearLabel(parseDateKey(item.date))}（${weekdayLabel(parseDateKey(item.date))}）`
-                            : "";
-                        return (
-                          <tr key={`summary-${item.repeatSeriesId ?? index}`}>
-                            <td>{dateRange}</td>
-                            <td>{item.title}</td>
-                            <td>{formatTime(item.start)}–{formatTime(item.end)}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                {proposal.map((item, index) => {
-                  const series = item.repeatSeriesId
-                    ? longRepeatSeries.get(item.repeatSeriesId)
-                    : undefined;
-                  if (series && index !== series.indices[0]) return null;
-                  const first = series?.items[0] ?? item;
-                  const last = series?.items.at(-1) ?? item;
-                  const conflict = series
-                    ? series.items.some((entry) => hasProposalConflict(entry))
-                    : hasProposalConflict(item);
-                  return (
-                    <div className="proposal-row" key={item.repeatSeriesId ?? index}>
-                      <span className="proposal-color" style={{ backgroundColor: neonColor(item, categories, house) }} />
-                      <div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <input aria-label={t("proposal.titleAria")} className="proposal-input" value={item.title} onChange={(event) => updateProposal(index, { title: event.target.value })} />
-                        </div>
-                        {series ? (
-                          <>
-                            <div className="proposal-fields">
-                              <input aria-label={t("proposal.startDateAria")} className="proposal-input" type="date" min={todayKey} value={first.date} onChange={(event) => updateRepeatSeriesDates(series.id, event.target.value, last.date, "start")} />
-                              <input aria-label={t("proposal.endDateAria")} className="proposal-input" type="date" min={todayKey} value={last.date} onChange={(event) => updateRepeatSeriesDates(series.id, first.date, event.target.value, "end")} />
-                            </div>
-                            {!item.group && (
-                              <div className="proposal-fields">
-                                <select aria-label={t("proposal.categoryAria")} className="proposal-input" value={item.category} onChange={(event) => updateProposal(index, { category: event.target.value })}>
-                                  {categories.map((category) => <option key={category.id} value={category.name}>{catLabel(category.name)}</option>)}
-                                </select>
-                              </div>
-                            )}
-                          </>
-                        ) : (
-                          <div className="proposal-fields">
-                            <input aria-label={t("proposal.dateAria")} className="proposal-input" type="date" min={todayKey} value={item.date} onChange={(event) => updateProposal(index, { date: event.target.value })} />
-                            {!item.group && <select aria-label={t("proposal.categoryAria")} className="proposal-input" value={item.category} onChange={(event) => updateProposal(index, { category: event.target.value })}>{categories.map((category) => <option key={category.id} value={category.name}>{catLabel(category.name)}</option>)}</select>}
-                          </div>
-                        )}
-                        <div className="proposal-fields">
-                          <input aria-label={t("proposal.startAria")} className="proposal-input" type="time" value={formatTime(item.start)} onChange={(event) => { if (event.target.value) updateProposal(index, { start: timeToHours(event.target.value) }); }} />
-                          <input aria-label={t("proposal.endAria")} className="proposal-input" type="time" value={item.end >= 24 ? "00:00" : formatTime(item.end)} onChange={(event) => { if (event.target.value) updateProposal(index, { end: event.target.value === "00:00" ? 24 : timeToHours(event.target.value) }); }} />
-                        </div>
-                        <small>{series ? `${dateWithYearLabel(parseDateKey(first.date))}–${dateWithYearLabel(parseDateKey(last.date))}` : `${dateWithYearLabel(parseDateKey(item.date))}（${weekdayLabel(parseDateKey(item.date))}）`} {conflict ? t("proposal.conflict") : t("proposal.ok")}</small>
-                      </div>
-                      <button
-                        type="button"
-                        className="proposal-remove"
-                        aria-label={t("proposal.removeItem", { n: index + 1 })}
-                        onClick={() => {
-                          if (series) {
-                            setProposal((current) => current?.filter((entry) => entry.repeatSeriesId !== series.id) ?? null);
-                          } else {
-                            removeProposal(index);
-                          }
-                        }}
-                      >
-                        <Icon name="close" size={14} />
-                      </button>
-                    </div>
-                  );
-                })}
-                <div className="proposal-actions"><button className="proposal-cancel" onClick={cancelProposal}>{t("proposal.cancel")}</button><button className="proposal-cancel" onClick={suggestAnother}>{t("proposal.another")}</button><button className="proposal-confirm" onClick={confirmProposal}><Icon name="check" size={15} />{t("proposal.confirm")}</button></div>
-              </div>
+              <ProposalCard
+                t={t}
+                proposal={proposal}
+                replacementTarget={replacementTarget}
+                longRepeatSeries={longRepeatSeries}
+                titleOf={titleOf}
+                dateWithYearLabel={dateWithYearLabel}
+                weekdayLabel={weekdayLabel}
+                parseDateKey={parseDateKey}
+                formatTime={formatTime}
+                hasProposalConflict={hasProposalConflict}
+                neonColor={neonColor}
+                categories={categories}
+                house={house}
+                todayKey={todayKey}
+                catLabel={catLabel}
+                timeToHours={timeToHours}
+                updateProposal={updateProposal}
+                updateRepeatSeriesDates={updateRepeatSeriesDates}
+                removeProposalRow={removeProposalRow}
+                onCancel={cancelProposal}
+                onSuggestAnother={suggestAnother}
+                onConfirm={confirmProposal}
+              />
             )}
             {pendingReschedule && proposal && (
-              <div className="proposal-card" role="alert">
-                <div className="proposal-heading"><span>{t("x.rescheduleConfirmTitle")}</span></div>
-                <p className="proposal-note">{t("x.rescheduleConfirmBody")}</p>
-                {pendingReschedule.movements.map(({ item, date, start, end }) => (
-                  <div className="proposal-row" key={item.id}>
-                    <span className="proposal-color" style={{ backgroundColor: neonColor(item, categories, house) }} />
-                    <div>
-                      <strong>{item.title}</strong>
-                      <small>
-                        {dateLabel(parseDateKey(item.date))} {formatTime(item.start)}–{formatTime(item.end)}
-                        {" → "}
-                        {dateLabel(parseDateKey(date))} {formatTime(start)}–{formatTime(end)}
-                      </small>
-                    </div>
-                  </div>
-                ))}
-                <div className="proposal-actions">
-                  <button className="proposal-cancel" onClick={() => setPendingReschedule(null)}>{t("x.rescheduleCancel")}</button>
-                  <button className="proposal-confirm" onClick={() => void confirmRescheduleAndSave()}>
-                    <Icon name="check" size={15} />{t("x.rescheduleConfirm")}
-                  </button>
-                </div>
-              </div>
+              <RescheduleConfirmCard
+                t={t}
+                pendingReschedule={pendingReschedule}
+                parseDateKey={parseDateKey}
+                dateLabel={dateLabel}
+                formatTime={formatTime}
+                neonColor={neonColor}
+                categories={categories}
+                house={house}
+                onCancel={cancelPendingReschedule}
+                onConfirm={confirmRescheduleAndSave}
+              />
             )}
             {deleteCandidates && (
-              <div className="proposal-card">
-                <div className="proposal-heading"><span>{t("delete.title")}</span><button onClick={() => setDeleteCandidates(null)} aria-label={t("delete.cancelAria")}><Icon name="close" size={15} /></button></div>
-                {deleteCandidates.map((item) => (
-                  <div className="proposal-row" key={item.id}>
-                    <span className="proposal-color" style={{ backgroundColor: neonColor(item, categories, house) }} />
-                    <div><strong>{item.title}</strong><small>{dateLabel(parseDateKey(item.date))}（{weekdayLabel(parseDateKey(item.date))}）{formatTime(item.start)} – {formatTime(item.end)}・{item.group ? t("delete.group", { name: groups.find((group) => group.id === item.groupId)?.name ?? "" }) : catLabel(item.category)}</small></div>
-                    <span style={{ display: "grid", gap: 4 }}>
-                      {item.group && !hiddenIds.includes(item.id) && <button type="button" className="button secondary" onClick={() => hideFromPersonal(item)}>{t("delete.hideForMe")}</button>}
-                      <button type="button" className="button secondary danger" style={{ marginRight: 0 }} onClick={() => removeItem(item)}>{item.group ? t("delete.everyone") : t("delete.one")}</button>
-                    </span>
-                  </div>
-                ))}
-                {deleteCandidates.length > 1 && (
-                  <div className="proposal-actions">
-                    <button type="button" className="proposal-cancel" onClick={() => setDeleteCandidates(null)}>{t("common.cancel")}</button>
-                    <button type="button" className="button secondary danger" style={{ marginRight: 0 }} onClick={() => void removeAllCandidates()}>
-                      {t("x.deleteAll", { n: deleteCandidates.length })}
-                    </button>
-                  </div>
-                )}
-              </div>
+              <DeleteCandidatesCard
+                t={t}
+                deleteCandidates={deleteCandidates}
+                groups={groups}
+                hiddenIds={hiddenIds}
+                dateLabel={dateLabel}
+                parseDateKey={parseDateKey}
+                weekdayLabel={weekdayLabel}
+                formatTime={formatTime}
+                catLabel={catLabel}
+                neonColor={neonColor}
+                categories={categories}
+                house={house}
+                onClose={closeDeleteCandidates}
+                hideFromPersonal={hideFromPersonal}
+                removeItem={removeItem}
+                onCancel={closeDeleteCandidates}
+                removeAllCandidates={removeAllCandidates}
+              />
             )}
             <div ref={chatEndRef} />
             {quickForm === "study" && (
