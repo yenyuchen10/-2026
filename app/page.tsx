@@ -104,14 +104,13 @@ import {
   deleteUserEvents,
   insertCategory,
   insertUserEvent,
-  insertUserEvents,
   loadCategories,
   loadUserEvents,
   moveEventsToCategory,
   replaceConflictingUserEvent,
+  rescheduleAndSaveUserEvents,
   updateCategory,
   updateUserEvent,
-  updateUserEventTimes,
 } from "@/lib/schedules/repository";
 import {
   formatTime,
@@ -128,7 +127,6 @@ import type {
   PendingReschedule,
   PendingSlotConflict,
   Proposal,
-  RescheduleMove,
   ScheduleItem,
 } from "@/lib/schedules/types";
 
@@ -1711,61 +1709,22 @@ export default function Home() {
     const { data: authData } = await supabase.auth.getUser();
     if (!authData.user) { showToast(t("toast.loginToSaveAi")); return; }
 
-    const changed: RescheduleMove[] = [];
-    for (const movement of pendingReschedule.movements) {
-      const { data, error } = await updateUserEventTimes(
-        supabase,
-        movement.item.id,
-        new Date(`${movement.date}T${formatTime(movement.start)}:00`).toISOString(),
-        new Date(`${movement.date}T${formatTime(movement.end)}:00`).toISOString(),
-      );
-      if (error || !data?.length) {
-        let rollbackFailed = false;
-        for (const previous of [...changed].reverse()) {
-          const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
-            supabase,
-            previous.item.id,
-            new Date(`${previous.item.date}T${formatTime(previous.item.start)}:00`).toISOString(),
-            new Date(`${previous.item.date}T${formatTime(previous.item.end)}:00`).toISOString(),
-          );
-          rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
-        }
-        showToast(t("x.rescheduleFail", {
-          msg: rollbackFailed ? t("x.rescheduleRollbackFail") : error?.message ?? t("common.noEditPerm"),
-        }));
-        return;
-      }
-      changed.push(movement);
-    }
-
-    const rows = proposal.map((item) => {
-      const category = categories.find((entry) => entry.name === item.category) ?? categories[0];
-      return {
-        owner_id: authData.user!.id,
-        category_id: category?.id ?? null,
-        title: item.title,
-        start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
-        end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
-        is_group_public: false,
-      };
+    const result = await rescheduleAndSaveUserEvents(supabase, {
+      movements: pendingReschedule.movements,
+      proposal,
+      categories,
+      userId: authData.user.id,
     });
-    const { data: savedRows, error } = await insertUserEvents(supabase, rows);
-    if (error || !savedRows || savedRows.length !== proposal.length) {
-      let rollbackFailed = false;
-      for (const movement of [...changed].reverse()) {
-        const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
-          supabase,
-          movement.item.id,
-          new Date(`${movement.item.date}T${formatTime(movement.item.start)}:00`).toISOString(),
-          new Date(`${movement.item.date}T${formatTime(movement.item.end)}:00`).toISOString(),
-        );
-        rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
-      }
-      showToast(t("x.rescheduleFail", {
-        msg: rollbackFailed ? t("x.rescheduleRollbackFail") : error?.message ?? t("common.countMismatch"),
-      }));
+    if (result.kind !== "success") {
+      const message = result.rollbackFailed
+        ? t("x.rescheduleRollbackFail")
+        : result.kind === "update-failed"
+          ? result.error?.message ?? t("common.noEditPerm")
+          : result.error?.message ?? t("common.countMismatch");
+      showToast(t("x.rescheduleFail", { msg: message }));
       return;
     }
+    const savedRows = result.data;
 
     confirmedProposalSignatures.current.add(signature);
     const newlyLockedIds = savedRows
