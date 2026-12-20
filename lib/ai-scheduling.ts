@@ -5,6 +5,13 @@ import {
   isPastSchedule,
   type TimeRange,
 } from "./schedules";
+import {
+  addCalendarDays,
+  matchRelativeDayPhrase,
+  matchWeekdayPhrase,
+  parseNumberText,
+} from "./schedules/ai-parsing";
+import { getDateKey } from "./calendar";
 
 export type SchedulingTask = {
   title: string;
@@ -32,74 +39,28 @@ type ParseResult =
   | { success: true; tasks: SchedulingTask[] }
   | { success: false; reason: "invalid-duration" | "insufficient-details" };
 
-const chineseNumbers: Record<string, number> = {
-  零: 0,
-  一: 1,
-  二: 2,
-  兩: 2,
-  三: 3,
-  四: 4,
-  五: 5,
-  六: 6,
-  七: 7,
-  八: 8,
-  九: 9,
-};
-
-const weekdayIndexes: Record<string, number> = {
-  一: 0,
-  二: 1,
-  三: 2,
-  四: 3,
-  五: 4,
-  六: 5,
-  日: 6,
-  天: 6,
-};
-
-function parseChineseNumber(value: string) {
-  if (value === "十") return 10;
-  if (value.startsWith("十")) {
-    return 10 + (chineseNumbers[value[1]] ?? 0);
-  }
-  if (value.includes("十")) {
-    const [tens, ones] = value.split("十");
-    return (chineseNumbers[tens] ?? 1) * 10 + (chineseNumbers[ones] ?? 0);
-  }
-  return chineseNumbers[value] ?? Number.NaN;
-}
-
 function parseDuration(value: string, unit: string) {
-  const amount = /^\d+(?:\.\d+)?$/.test(value)
-    ? Number(value)
-    : parseChineseNumber(value);
+  const amount = parseNumberText(value);
   return unit.startsWith("分") ? amount / 60 : amount;
 }
 
 function resolveDateKey(text: string, weekDates: Date[]) {
-  const weekday = text.match(/(?:本|這)?週([一二三四五六日天])|(?:星期|禮拜)([一二三四五六日天])/);
+  const weekday = matchWeekdayPhrase(text);
   if (weekday) {
-    const index = weekdayIndexes[weekday[1] ?? weekday[2]];
-    return weekDates[index] ? toDateKey(weekDates[index]) : undefined;
+    const baseDate = weekDates[weekday.weekdayIndex];
+    return baseDate
+      ? getDateKey(addCalendarDays(baseDate, weekday.weekOffset * 7))
+      : undefined;
   }
 
-  const relativeDay = text.match(/今天|今日|明天|後天/);
+  const relativeDay = matchRelativeDayPhrase(text);
   if (relativeDay) {
-    const offset = relativeDay[0] === "後天" ? 2 : relativeDay[0] === "明天" ? 1 : 0;
-    const target = new Date();
-    target.setDate(target.getDate() + offset);
-    const key = toDateKey(target);
-    return weekDates.some((date) => toDateKey(date) === key) ? key : undefined;
+    const target = addCalendarDays(new Date(), relativeDay.offset);
+    const key = getDateKey(target);
+    return weekDates.some((date) => getDateKey(date) === key) ? key : undefined;
   }
 
   return undefined;
-}
-
-function toDateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 function resolveWindow(text: string, durationHours: number): TimeRange | undefined {
@@ -175,7 +136,7 @@ export function findAvailableScheduleSlots(
 ): AvailableScheduleSlot[] {
   if (!isValidDuration(durationHours)) return [];
 
-  const todayKey = toDateKey(now);
+  const todayKey = getDateKey(now);
   return dateKeys
     .filter((date) => date >= todayKey)
     .flatMap((date) => {
@@ -264,7 +225,7 @@ export function createScheduleProposals(
 ): SchedulingProposal[] | null {
   const reservations = new Map<string, TimeRange[][]>();
   const proposals: SchedulingProposal[] = [];
-  const todayKey = toDateKey(now);
+  const todayKey = getDateKey(now);
 
   for (const task of tasks) {
     const candidateDates = dateKeys.filter((date) => (

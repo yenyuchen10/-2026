@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseStudyPlanInstruction, runButlerWithMcp } from "../../lib/ai-butler-agent";
+import {
+  parseStudyPlanInstruction,
+  resolveTargetDateKeys,
+  runButlerWithMcp,
+} from "../../lib/ai-butler-agent";
 import {
   createDefaultPersonaStore,
   deleteSavedPersona,
@@ -14,6 +18,13 @@ import type { StudySession } from "../../lib/study-plan";
 
 describe("AI Butler + MCP + Exam Countdown + Persona", () => {
   const now = new Date(2026, 11, 9, 10, 0); // 2026-12-09 10:00
+
+  it("preserves the relative-date priority when a request mentions multiple days", () => {
+    expect(resolveTargetDateKeys("今天還是明天", now)).toEqual({
+      dateKeys: ["2026-12-10"],
+      label: "明天",
+    });
+  });
 
   it("parses '我 12/18 要考作業系統，總共有 8 章，幫我安排讀書計畫。' and runs create_study_plan via MCP", async () => {
     const parsed = parseStudyPlanInstruction("我 12/18 要考作業系統，總共有 8 章，幫我安排讀書計畫。", "chill", now);

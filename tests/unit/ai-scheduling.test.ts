@@ -55,6 +55,17 @@ describe("AI scheduling proposals", () => {
     });
   });
 
+  it("uses shared Chinese-number parsing and resolves an explicit next-week weekday", () => {
+    expect(parseSchedulingRequest("下週三上午排兩小時讀書", weekDates)).toMatchObject({
+      success: true,
+      tasks: [{
+        title: "讀書",
+        durationHours: 2,
+        dateKey: "2026-11-25",
+      }],
+    });
+  });
+
   it("AC-2.1-2 asks for more details when the instruction has no schedulable task", () => {
     expect(parseSchedulingRequest("你好嗎", weekDates)).toEqual({
       success: false,

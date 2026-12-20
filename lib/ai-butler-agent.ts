@@ -7,6 +7,17 @@ import {
 } from "./ai-scheduling";
 import { formatReplyWithPersona, DEFAULT_AI_PERSONA, type AiPersona } from "./ai-persona";
 import { getDateKey, parseDateKey } from "./calendar";
+import {
+  addCalendarDays,
+  getMondayOfWeek,
+  getWeekDates,
+  getWeekendDates,
+  matchRelativeDayPhrase,
+  matchWeekdayPhrase,
+  matchWeekendPhrase,
+  matchWeekPhrase,
+  parseNumberText,
+} from "./schedules/ai-parsing";
 import type { McpClient } from "./mcp/client";
 import type {
   McpExecutionRecord,
@@ -58,21 +69,6 @@ export type ButlerAgentResponse = {
   usedDefaultDuration?: boolean;
 };
 
-const ZH_DIGITS: Record<string, number> = {
-  一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5,
-  六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
-};
-
-function parseSimpleCount(raw: string): number {
-  if (/^\d+$/.test(raw)) return Number(raw);
-  if (raw in ZH_DIGITS) return ZH_DIGITS[raw];
-  if (raw.includes("十")) {
-    const [tens, ones] = raw.split("十");
-    return (tens ? (ZH_DIGITS[tens] ?? 1) : 1) * 10 + (ones ? (ZH_DIGITS[ones] ?? 0) : 0);
-  }
-  return 0;
-}
-
 function resolveExamDateKey(month: number, day: number, now: Date, year?: number): string | null {
   const today = parseDateKey(getDateKey(now));
   const resolvedYear = year ?? today.getFullYear();
@@ -88,16 +84,6 @@ function resolveExamDateKey(month: number, day: number, now: Date, year?: number
   return getDateKey(candidate);
 }
 
-const WEEKDAY_CHARS = "一二三四五六日天";
-
-function getMondayOfWeek(now: Date, weekOffset = 0): Date {
-  const base = parseDateKey(getDateKey(now));
-  const day = base.getDay();
-  const offsetToMonday = day === 0 ? -6 : 1 - day;
-  base.setDate(base.getDate() + offsetToMonday + weekOffset * 7);
-  return base;
-}
-
 export function resolveTargetDateKeys(
   text: string,
   now: Date,
@@ -106,73 +92,43 @@ export function resolveTargetDateKeys(
   const todayKey = getDateKey(now);
   const today = parseDateKey(todayKey);
 
-  if (/大後天/.test(text)) {
-    const d = new Date(today);
-    d.setDate(d.getDate() + 3);
-    return { dateKeys: [getDateKey(d)], label: "大後天" };
-  }
-  if (/後天/.test(text)) {
-    const d = new Date(today);
-    d.setDate(d.getDate() + 2);
-    return { dateKeys: [getDateKey(d)], label: "後天" };
-  }
-  if (/明天|明早|明晚/.test(text)) {
-    const d = new Date(today);
-    d.setDate(d.getDate() + 1);
-    return { dateKeys: [getDateKey(d)], label: "明天" };
-  }
-  if (/今天|今日|今晚/.test(text)) {
-    return { dateKeys: [todayKey], label: "今天" };
+  const relativeDay = matchRelativeDayPhrase(text, true);
+  if (relativeDay) {
+    const target = addCalendarDays(today, relativeDay.offset);
+    return { dateKeys: [getDateKey(target)], label: relativeDay.label };
   }
 
-  const weekdayMatch = text.match(new RegExp(`(下下|下個|下|這個|這|本)?(?:週|周|星期|禮拜)([${WEEKDAY_CHARS}])(?!末)`));
-  if (weekdayMatch) {
-    const prefix = weekdayMatch[1] ?? "";
-    const weekdayIdx = Math.min(WEEKDAY_CHARS.indexOf(weekdayMatch[2]), 6);
-    const weekOffset = prefix === "下下" ? 2 : prefix.startsWith("下") ? 1 : 0;
-    const monday = getMondayOfWeek(now, weekOffset);
-    const target = new Date(monday);
-    target.setDate(monday.getDate() + weekdayIdx);
-    if (!prefix && getDateKey(target) < todayKey) {
-      target.setDate(target.getDate() + 7);
+  const weekday = matchWeekdayPhrase(text);
+  if (weekday) {
+    const monday = getMondayOfWeek(now, weekday.weekOffset);
+    let target = addCalendarDays(monday, weekday.weekdayIndex);
+    if (!weekday.prefix && getDateKey(target) < todayKey) {
+      target = addCalendarDays(target, 7);
     }
-    return { dateKeys: [getDateKey(target)], label: weekdayMatch[0] };
+    return { dateKeys: [getDateKey(target)], label: weekday.phrase };
   }
 
-  const weekendMatch = text.match(/(下下|下個|下|這個|這|本)?(週末|周末)/);
-  if (weekendMatch) {
-    const weekOffset = weekendMatch[1] === "下下" ? 2 : weekendMatch[1]?.startsWith("下") ? 1 : 0;
-    const monday = getMondayOfWeek(now, weekOffset);
+  const weekend = matchWeekendPhrase(text);
+  if (weekend) {
+    const monday = getMondayOfWeek(now, weekend.weekOffset);
     return {
-      dateKeys: [5, 6].map((idx) => {
-        const d = new Date(monday);
-        d.setDate(monday.getDate() + idx);
-        return getDateKey(d);
-      }),
-      label: weekendMatch[0],
+      dateKeys: getWeekendDates(monday).map(getDateKey),
+      label: weekend.phrase,
     };
   }
 
-  if (/下下(?:週|周|星期|禮拜)/.test(text)) {
+  if (matchWeekPhrase(text, 2)) {
     const monday = getMondayOfWeek(now, 2);
     return {
-      dateKeys: Array.from({ length: 7 }, (_, i) => {
-        const d = new Date(monday);
-        d.setDate(monday.getDate() + i);
-        return getDateKey(d);
-      }),
+      dateKeys: getWeekDates(monday).map(getDateKey),
       label: "下下週",
     };
   }
 
-  if (/下(?:個)?(?:週|周|星期|禮拜)/.test(text)) {
+  if (matchWeekPhrase(text, 1)) {
     const monday = getMondayOfWeek(now, 1);
     return {
-      dateKeys: Array.from({ length: 7 }, (_, i) => {
-        const d = new Date(monday);
-        d.setDate(monday.getDate() + i);
-        return getDateKey(d);
-      }),
+      dateKeys: getWeekDates(monday).map(getDateKey),
       label: "下週",
     };
   }
@@ -266,13 +222,11 @@ export function parseStudyPlanInstruction(
   let sessionHours: number | undefined;
   const sessionMatch = normalized.match(/每次\s*(\d+(?:\.\d+)?|[一二兩三四五六七八九十]+)\s*(?:小時|hr|h)/i);
   if (sessionMatch) {
-    sessionHours = /^\d/.test(sessionMatch[1])
-      ? Number(sessionMatch[1])
-      : parseSimpleCount(sessionMatch[1]);
+    sessionHours = parseNumberText(sessionMatch[1]);
   }
 
   const chapterMatch = normalized.match(/(?:總共|共|有)?\s*(\d+|[一二兩三四五六七八九十]+)\s*章/);
-  const chapterCount = chapterMatch ? parseSimpleCount(chapterMatch[1]) : 0;
+  const chapterCount = chapterMatch ? parseNumberText(chapterMatch[1]) : 0;
 
   // 嘗試擷取明確列出的主題（例如「範圍有極限、微分、積分」）
   const topicListMatch = normalized.match(/(?:章節|主題|範圍)(?:有|是|包含|為)?[:：]?\s*([^。;]+?)(?=[，,](?:\s*(?:用|以|採|幫我|請|安排|排|每次))|[。;]|$)/);

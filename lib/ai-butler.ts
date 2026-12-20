@@ -1,6 +1,17 @@
 // AI 管家的排程解析（規則式，不需要 API 金鑰）
 import { createScheduleProposals, resolveSchedulingCategory, type SchedulingProposal } from "./ai-scheduling";
-import { getCalendarDates, getDateKey, parseDateKey } from "./calendar";
+import { getDateKey, parseDateKey } from "./calendar";
+import {
+  addCalendarDays,
+  getMondayOfWeek,
+  getWeekDates,
+  getWeekendDates,
+  matchRelativeDayPhrase,
+  matchWeekdayPhrase,
+  matchWeekendPhrase,
+  matchWeekPhrase,
+  parseNumberText,
+} from "./schedules/ai-parsing";
 import type { TimeRange } from "./schedules";
 
 const NUM = "(?:\\d+(?:\\.\\d+)?|[一二兩三四五六七八九十]+)";
@@ -9,31 +20,22 @@ const WEEKDAYS = "一二三四五六日天";
 
 type When = { dates?: string[]; deadline?: string; period?: string; repeatDaily?: boolean };
 
-function toNumber(value: string) {
-  if (/^\d/.test(value)) return Number(value);
-  const digit = (c: string) => (c === "兩" ? 2 : "一二三四五六七八九".indexOf(c) + 1);
-  if (!value.includes("十")) return digit(value);
-  const [tens, ones] = value.split("十");
-  return (tens ? digit(tens) : 1) * 10 + (ones ? digit(ones) : 0);
-}
-
-function addDays(date: Date, days: number) {
-  const result = new Date(date);
-  result.setDate(result.getDate() + days);
-  return result;
-}
-
 function extractDate(input: string, now: Date): { rest: string; when: When; error?: string } {
   let rest = input;
   const when: When = {};
   const today = parseDateKey(getDateKey(now));
-  const monday = getCalendarDates(today, "week")[0];
+  const monday = getMondayOfWeek(today);
   const take = (pattern: RegExp) => {
     const match = rest.match(pattern);
     if (match) rest = rest.replace(match[0], " ");
     return match;
   };
+  const takePhrase = (phrase: string) => take(new RegExp(phrase));
   let match: RegExpMatchArray | null;
+  let relativeDayPhrase: ReturnType<typeof matchRelativeDayPhrase>;
+  let weekdayPhrase: ReturnType<typeof matchWeekdayPhrase>;
+  let weekendPhrase: ReturnType<typeof matchWeekendPhrase>;
+  let weekPhrase: ReturnType<typeof matchWeekPhrase>;
 
   if ((match = take(/(\d{4})\s*(?:[-/年])\s*(\d{1,2})\s*(?:[-/月])\s*(\d{1,2})\s*日?/))) {
     const year = Number(match[1]);
@@ -53,40 +55,38 @@ function extractDate(input: string, now: Date): { rest: string; when: When; erro
     if (date.getMonth() !== month - 1) return { rest, when, error: `沒有 ${month}/${day} 這個日期。` };
     when.dates = [getDateKey(date)];
   } else if ((match = take(new RegExp(`(${COUNT})\\s*(週|周|星期|天|日)\\s*(?:之內|以內|內|内)`)))) {
-    const amount = toNumber(match[1] ?? "");
+    const amount = parseNumberText(match[1] ?? "");
     const unit = match[2] ?? "";
     const days = amount * (unit === "週" || unit === "周" || unit === "星期" ? 7 : 1);
-    if (days > 0) when.deadline = getDateKey(addDays(today, days));
-  } else if ((match = take(/大後天|後天|明天|明早|明晚|今天|今日|今晚/))) {
-    const word = match[0];
-    const offset = word === "大後天" ? 3 : word === "後天" ? 2 : word.startsWith("明") ? 1 : 0;
-    when.dates = [getDateKey(addDays(today, offset))];
+    if (days > 0) when.deadline = getDateKey(addCalendarDays(today, days));
+  } else if ((relativeDayPhrase = matchRelativeDayPhrase(rest))) {
+    match = takePhrase(relativeDayPhrase.phrase);
+    const word = relativeDayPhrase.phrase;
+    when.dates = [getDateKey(addCalendarDays(today, relativeDayPhrase.offset))];
     if (word.endsWith("晚")) when.period = "晚上";
     if (word.endsWith("早")) when.period = "早上";
-  } else if ((match = take(new RegExp(`(下下|下個|下|這個|這|本)?(?:週|周|星期|禮拜)([${WEEKDAYS}])(?!末)`)))) {
-    const prefix = match[1] ?? "";
-    const index = Math.min(WEEKDAYS.indexOf(match[2]), 6);
-    const weeks = prefix === "下下" ? 2 : prefix.startsWith("下") ? 1 : 0;
-    let date = addDays(monday, weeks * 7 + index);
+  } else if ((weekdayPhrase = matchWeekdayPhrase(rest))) {
+    match = takePhrase(weekdayPhrase.phrase);
+    let date = addCalendarDays(monday, weekdayPhrase.weekOffset * 7 + weekdayPhrase.weekdayIndex);
     // 只說「週三」且本週已過，就排下一個週三
-    if (!prefix && getDateKey(date) < getDateKey(today)) date = addDays(date, 7);
+    if (!weekdayPhrase.prefix && getDateKey(date) < getDateKey(today)) date = addCalendarDays(date, 7);
     when.dates = [getDateKey(date)];
-  } else if ((match = take(/(下下|下個|下|這個|這|本)?(週末|周末)/))) {
-    const weeks = match[1] === "下下" ? 2 : match[1]?.startsWith("下") ? 1 : 0;
-    when.dates = [5, 6].map((index) => getDateKey(addDays(monday, weeks * 7 + index)));
-  } else if ((match = take(/(下下|下個|下|這個|這|本)(?:週|周|星期|禮拜)/))) {
-    const weeks = match[1] === "下下" ? 2 : match[1].startsWith("下") ? 1 : 0;
-    when.dates = Array.from({ length: 7 }, (_, index) => getDateKey(addDays(monday, weeks * 7 + index)));
+  } else if ((weekendPhrase = matchWeekendPhrase(rest))) {
+    match = takePhrase(weekendPhrase.phrase);
+    when.dates = getWeekendDates(monday, weekendPhrase.weekOffset).map(getDateKey);
+  } else if ((weekPhrase = matchWeekPhrase(rest))) {
+    match = takePhrase(weekPhrase.phrase);
+    when.dates = getWeekDates(monday, weekPhrase.weekOffset).map(getDateKey);
   }
 
   const repeatMatch = rest.match(new RegExp(
     `(?:(?:連續|連著|接下來|未來)\\s*)?(${COUNT})\\s*天(?!後|前|之後|以後|以前|之前|內|内|之內|以內)`,
   ));
   if (repeatMatch) {
-    const days = toNumber(repeatMatch[1] ?? "");
+    const days = parseNumberText(repeatMatch[1] ?? "");
     if (days > 0) {
       const start = when.dates?.[0] ? parseDateKey(when.dates[0]) : today;
-      when.deadline = getDateKey(addDays(start, days));
+      when.deadline = getDateKey(addCalendarDays(start, days));
       when.dates = undefined;
       when.repeatDaily = true;
       rest = rest.replace(repeatMatch[0], " ").replace(/^\s*(?:起|開始)/, " ");
@@ -116,7 +116,7 @@ function periodWindow(period: string | undefined): TimeRange | undefined {
 }
 
 function toHour(raw: string, minutes: string | undefined, half: boolean, period: string | undefined) {
-  let hour = toNumber(raw);
+  let hour = parseNumberText(raw);
   if (period === "下午" || period === "傍晚" || period === "晚上" || period === "晚間") {
     if (hour < 12) hour += 12;
     else if (hour === 12 && period !== "下午") hour = 24;
@@ -146,12 +146,12 @@ function parseSegment(segment: string, now: Date, inherited: When) {
   let duration: number | undefined;
   const hourMatch = rest.match(new RegExp(`(?:(半)|(${NUM})\\s*個?(半)?)\\s*(?:小時|鐘頭)(半)?(?:鐘)?`));
   if (hourMatch) {
-    duration = hourMatch[1] ? 0.5 : toNumber(hourMatch[2]) + (hourMatch[3] || hourMatch[4] ? 0.5 : 0);
+    duration = hourMatch[1] ? 0.5 : parseNumberText(hourMatch[2] ?? "") + (hourMatch[3] || hourMatch[4] ? 0.5 : 0);
     rest = rest.replace(hourMatch[0], " ");
   }
   const minuteMatch = rest.match(new RegExp(`(${NUM})\\s*分鐘`));
   if (minuteMatch) {
-    duration = (duration ?? 0) + toNumber(minuteMatch[1]) / 60;
+    duration = (duration ?? 0) + parseNumberText(minuteMatch[1] ?? "") / 60;
     rest = rest.replace(minuteMatch[0], " ");
   }
 
@@ -160,7 +160,7 @@ function parseSegment(segment: string, now: Date, inherited: When) {
     && !rest.slice(0, countCandidate.index).trimEnd().endsWith("第")
     ? countCandidate
     : null;
-  const itemCount = countMatch ? toNumber(countMatch[1]) : undefined;
+  const itemCount = countMatch ? parseNumberText(countMatch[1]) : undefined;
   const itemUnit = countMatch?.[2];
   if (countMatch) rest = rest.replace(countMatch[0], " ");
 
@@ -275,7 +275,7 @@ export function planFromMessage(
   if (independentlyTimed) {
     const parsedPriority = (segment: string) => {
       const parsed = parseSegment(segment, now, {});
-      const defaultDeadline = getDateKey(addDays(parseDateKey(getDateKey(now)), 14));
+      const defaultDeadline = getDateKey(addCalendarDays(parseDateKey(getDateKey(now)), 14));
       const deadline = parsed.when.deadline ?? parsed.when.dates?.[0]
         ?? firstContext.deadline ?? firstContext.dates?.[0] ?? defaultDeadline;
       const category = categoryOf(parsed.title, options.categoryNames ?? []);
@@ -360,7 +360,7 @@ export function planFromMessage(
         ))
         : 14;
       dateKeys = Array.from({ length: Math.min(horizonDays, 365) }, (_, index) => (
-        getDateKey(addDays(parseDateKey(todayKey), index))
+        getDateKey(addCalendarDays(parseDateKey(todayKey), index))
       ));
       // 使用者正在看未來的某一週時，優先排在那一週
       const viewed = when.deadline
