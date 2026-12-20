@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   formatMonthYear,
   getLang,
@@ -26,7 +26,6 @@ import {
   upsertSavedPersona,
   type AiPersona,
   type PersonaStore,
-  type PersonaTone,
   type SavedAiPersona,
 } from "@/lib/ai-persona";
 import { type PlanMode, type StudySession } from "@/lib/study-plan";
@@ -55,10 +54,17 @@ import { MAX_GROUP_NAME_LENGTH, validateGroupName } from "@/lib/groups";
 import { Icon } from "@/components/common/icon";
 import { AppSidebar } from "@/components/common/app-sidebar";
 import { AppTopbar } from "@/components/common/app-topbar";
+import { ModalShell, type ModalName } from "@/components/common/modal-shell";
 import { CalendarGrid } from "@/components/features/calendar/calendar-grid";
 import { CalendarToolbar } from "@/components/features/calendar/calendar-toolbar";
+import { CategoryModal } from "@/components/features/calendar/category-modal";
+import { EventModal } from "@/components/features/calendar/event-modal";
 import { GroupEmptyState } from "@/components/features/groups/group-empty-state";
+import { GroupModal } from "@/components/features/groups/group-modal";
 import { GroupMembersPanel } from "@/components/features/groups/group-members-panel";
+import { JoinModal } from "@/components/features/groups/join-modal";
+import { RenameGroupModal } from "@/components/features/groups/rename-group-modal";
+import { PersonaModal } from "@/components/features/ai-assistant/persona-modal";
 import { MagicLayer } from "@/components/common/magic-layer";
 import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
@@ -157,8 +163,6 @@ import type {
   Proposal,
   ScheduleItem,
 } from "@/lib/schedules/types";
-
-type ModalName = "event" | "category" | "group" | "rename-group" | "join" | "persona" | null;
 
 const initialCategories: Category[] = [
   { id: "study", name: "學習", color: "#82a99a", softColor: "#eaf2ee" },
@@ -637,6 +641,14 @@ export default function Home() {
   function showToast(message: string) {
     setToast(message);
     window.setTimeout(() => setToast(""), 2600);
+  }
+
+  function closeModal() {
+    setModal(null);
+  }
+
+  function handleModalBackdropMouseDown(event: ReactMouseEvent<HTMLDivElement>) {
+    if (event.target === event.currentTarget) setModal(null);
   }
 
   function toggleCategory(name: string) {
@@ -2328,181 +2340,104 @@ export default function Home() {
       )}
 
       {modal && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
-          <section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-            <div className="modal-header">
-              <div><div className="modal-eyebrow">{modal === "event" ? t("modal.event.eyebrow") : modal === "category" ? t("modal.category.eyebrow") : modal === "persona" ? t("modal.persona.eyebrow") : modal === "rename-group" ? t("x.renameEyebrow") : t("modal.group.eyebrow")}</div><h2 id="modal-title">{modal === "event" ? (editingEventId ? t("modal.event.edit") : t("modal.event.new")) : modal === "category" ? (editingCategoryId ? t("modal.category.edit") : t("modal.category.new")) : modal === "persona" ? (personaView === "form" ? (editingPersonaId ? t("x.pEdit") : t("x.pNew")) : t("x.pPickerTitle")) : modal === "rename-group" ? t("x.renameTitle") : modal === "join" ? t("modal.join.title") : t("modal.group.title")}</h2></div>
-              <button className="icon-button subtle" onClick={() => setModal(null)} aria-label={t("common.close")}><Icon name="close" /></button>
-            </div>
-            {modal === "event" && (
-              <form className="modal-form" onSubmit={saveEvent}>
-                <label>{t("form.eventTitle")}<input autoFocus value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} placeholder={t("form.eventTitlePh")} /></label>
-                {(mode === "personal" || editingEventId) && <label>{t("form.category")}<select value={eventCategory} onChange={(event) => setEventCategory(event.target.value)}>{categories.map((category) => <option key={category.id} value={category.name}>{catLabel(category.name)}</option>)}</select></label>}
-                <label>{t("form.date")}<input aria-label={t("form.date")} type="date" min={editingEventId ? undefined : todayKey} value={eventDay} onChange={(event) => {
-                  const selectedDate = event.target.value;
-                  setEventDay(selectedDate);
-                  if (selectedDate === todayKey && isPastSchedule(selectedDate, timeToHours(eventStart))) {
-                    const suggestedTimes = getSuggestedEventTimes(selectedDate, todayKey);
-                    setEventStart(suggestedTimes.start);
-                    if (timeToMinutes(eventEnd) <= timeToMinutes(suggestedTimes.start)) {
-                      setEventEnd(suggestedTimes.end);
-                    }
-                  }
-                }} /></label>
-                <div className="form-time-row"><label>{t("form.start")}<input type="time" value={eventStart} onChange={(event) => {
-                  const start = event.target.value;
-                  setEventStart(start);
-                  if (eventEnd !== "00:00" && timeToMinutes(eventEnd) <= timeToMinutes(start)) {
-                    const endMinutes = Math.min(timeToMinutes(start) + 60, 23 * 60 + 59);
-                    setEventEnd(`${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`);
-                  }
-                }} /></label><label>{t("form.end")}<input type="time" value={eventEnd} onChange={(event) => setEventEnd(event.target.value)} /></label></div>
-                <p className="modal-description">{t("form.timeNote")}</p>
-                <div className="modal-actions">{editingEventId && <button type="button" className="button secondary danger" onClick={deleteEvent}>{t("form.deleteEvent")}</button>}<button type="button" className="button secondary" onClick={() => setModal(null)}>{t("common.cancel")}</button><button type="submit" className="button primary">{t("form.saveEvent")}</button></div>
-              </form>
-            )}
-            {modal === "category" && (
-              <form className="modal-form" onSubmit={saveCategory}>
-                <label>{t("form.categoryName")}<input autoFocus value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder={t("form.categoryNamePh")} /></label>
-                <div className="color-picker-label">{t("form.pickColor")}</div>
-                <div className="color-picker">{categoryPalette.map((color, index) => <button type="button" aria-label={t("form.pickColorAria", { color })} aria-pressed={categoryColor === color} className={`color-choice neon-choice ${categoryColor === color ? "color-selected" : ""}`} style={{
-                  backgroundColor: neonColors[index],
-                  borderColor: "#0a0908",
-                  boxShadow: categoryColor === color
-                    ? `0 0 0 2px rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.5)`
-                    : `0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.45)`,
-                }} onClick={() => setCategoryColor(color)} key={color} />)}</div>
-                <div className="modal-actions">{editingCategoryId && <button type="button" className="button secondary danger" onClick={deleteCategory}>{t("form.deleteCategory")}</button>}<button type="button" className="button secondary" onClick={() => setModal(null)}>取消</button><button type="submit" className="button primary">儲存類別</button></div>
-              </form>
-            )}
-            {modal === "join" && (
-              <form className="modal-form" onSubmit={joinByLink}>
-                <p className="modal-description">{t("form.joinDesc")}</p>
-                <label>{t("form.inviteLink")}<input autoFocus value={joinLink} onChange={(event) => setJoinLink(event.target.value)} placeholder={t("form.inviteLinkPh")} /></label>
-                <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>{t("common.cancel")}</button><button type="submit" className="button primary">{t("form.join")}</button></div>
-              </form>
-            )}
-            {modal === "persona" && (
-              personaView === "form" ? (
-              <div className="modal-form" style={{ gap: 14 }}>
-                <form className="modal-form" onSubmit={savePersonaSettings}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <strong style={{ fontSize: 13 }}>{editingPersonaId ? t("x.pEdit") : t("x.pNew")}</strong>
-                    {editingPersonaId && (
-                      <button type="button" className="button secondary" style={{ padding: "3px 8px", fontSize: 10 }} onClick={startNewPersonaDraft}>
-                        {t("x.pSwitchNew")}
-                      </button>
-                    )}
-                  </div>
-                  <label>
-                    {t("x.pNameLabel")}
-                    <input autoFocus value={personaDraft.name} onChange={(event) => setPersonaDraft((prev) => ({ ...prev, name: event.target.value }))} placeholder={t("x.pNamePh")} />
-                  </label>
-                  <label>
-                    {t("x.pDescLabel")}
-                    <textarea
-                      rows={2}
-                      value={personaDraft.description ?? ""}
-                      onChange={(event) => setPersonaDraft((prev) => ({ ...prev, description: event.target.value }))}
-                      placeholder={t("x.pDescPh")}
-                      style={{ width: "100%", padding: 8, borderRadius: 8, border: "1px solid var(--border)", fontSize: 12 }}
-                    />
-                  </label>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {[
-                      { label: t("x.pre1"), tone: "warm" as PersonaTone, strictness: 2 as const, desc: "語氣溫柔體貼，會在忙碌時給予鼓勵與貼心提醒。", catchphrase: "慢慢來沒關係，我們一起完成！" },
-                      { label: t("x.pre2"), tone: "energetic" as PersonaTone, strictness: 3 as const, desc: "充滿活力又像朋友一樣，陪你一起衝刺進度。", catchphrase: "衝啊！今天也要元氣滿滿！" },
-                      { label: t("x.pre3"), tone: "professional" as PersonaTone, strictness: 3 as const, desc: "條理分明、精準有效率，專注於時間最佳配置。", catchphrase: "已為您完成排程規劃。" },
-                      { label: t("x.pre4"), tone: "strict" as PersonaTone, strictness: 5 as const, desc: "絕不允許拖延，嚴格把關每一段讀書與工作進度。", catchphrase: "專心做事，不准偷懶！" },
-                    ].map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        className="button secondary"
-                        style={{ padding: "4px 9px", fontSize: 10 }}
-                        onClick={() => setPersonaDraft((prev) => ({
-                          ...prev,
-                          tone: preset.tone,
-                          strictness: preset.strictness,
-                          description: preset.desc,
-                          catchphrase: prev.catchphrase || preset.catchphrase,
-                        }))}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    <label>{t("form.tone")}
-                      <select value={personaDraft.tone} onChange={(event) => setPersonaDraft((prev) => ({ ...prev, tone: event.target.value as PersonaTone }))}>
-                        {(Object.keys(TONE_LABELS) as PersonaTone[]).map((toneKey) => (
-                          <option key={toneKey} value={toneKey}>{TONE_LABELS[toneKey]}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>{t("form.catchphrase")}
-                      <input value={personaDraft.catchphrase} onChange={(event) => setPersonaDraft((prev) => ({ ...prev, catchphrase: event.target.value }))} placeholder={t("x.optional")} />
-                    </label>
-                  </div>
-                  <label>{t("form.strictness", { n: personaDraft.strictness })}
-                    <input type="range" min={1} max={5} value={personaDraft.strictness} onChange={(event) => setPersonaDraft((prev) => ({ ...prev, strictness: Number(event.target.value) as 1 | 2 | 3 | 4 | 5 }))} />
-                  </label>
-                  <div className="modal-actions">
-                    <button type="submit" className="button primary">{editingPersonaId ? t("x.pUpdate") : t("x.pAdd")}</button>
-                  </div>
-                </form>
-              </div>
-              ) : (
-                <div className="persona-picker">
-                  <div className="persona-picker-actions">
-                    <button type="button" className="button primary" onClick={startNewPersonaDraft}>{t("x.pAddNew")}</button>
-                  </div>
-                  <div className="persona-picker-list">
-                    {personaStore.personas.map((item) => {
-                      const isActive = item.id === personaStore.activeId;
-                      return (
-                        <div key={item.id} className={`persona-list-item ${isActive ? "is-active" : ""}`}>
-                          <button
-                            type="button"
-                            className="persona-picker-select"
-                            aria-label={`${t("x.pChoose")} ${item.name}`}
-                            onClick={() => selectPersona(item.id)}
-                          >
-                            <span className="persona-picker-name">
-                              <strong>{item.name}</strong>
-                              {item.isDefault && <span>{t("x.pBuiltin")}</span>}
-                              {isActive && <span className="persona-active-badge">{t("x.pActive")}</span>}
-                            </span>
-                            <small>{t("ai.strict", { tone: TONE_LABELS[item.tone], n: item.strictness })}{item.description ? `・${item.description}` : ""}</small>
-                          </button>
-                          <div className="persona-picker-item-actions">
-                            {!isActive && <button type="button" className="button secondary" onClick={() => selectPersona(item.id)}>{t("x.pChoose")}</button>}
-                            <button type="button" className="button secondary" onClick={() => editSavedPersona(item)}>{t("x.pEditBtn")}</button>
-                            {!item.isDefault && <button type="button" className="button secondary danger" onClick={() => removePersona(item.id)}>{t("delete.one")}</button>}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <small className="persona-picker-note">{t("x.pKeepNote")}</small>
-                </div>
-              )
-            )}
-            {modal === "rename-group" && activeGroup && (
-              <form className="modal-form" onSubmit={renameActiveGroup}>
-                <label>{t("x.newGroupName")}<input autoFocus value={renameGroupName} onChange={(event) => setRenameGroupName(event.target.value)} placeholder={t("x.newGroupNamePh")} maxLength={MAX_GROUP_NAME_LENGTH} /><small>{t("x.maxChars", { n: MAX_GROUP_NAME_LENGTH })}</small></label>
-                <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>{t("common.cancel")}</button><button type="submit" className="button primary">{t("x.saveName")}</button></div>
-              </form>
-            )}
-            {modal === "group" && (
-              <form className="modal-form" onSubmit={createGroup}>
-                <p className="modal-description">{t("form.groupDesc")}</p>
-                <label>{t("form.groupName")}<input autoFocus aria-describedby="group-name-hint" value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder={t("form.groupNamePh")} maxLength={MAX_GROUP_NAME_LENGTH} /><small id="group-name-hint">{t("form.groupHint", { n: MAX_GROUP_NAME_LENGTH })}</small></label>
-                <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>{t("common.cancel")}</button><button type="submit" className="button primary">{t("form.createGroup")}</button></div>
-              </form>
-            )}
-          </section>
-        </div>
+        <ModalShell
+          t={t}
+          modal={modal}
+          editingEventId={editingEventId}
+          editingCategoryId={editingCategoryId}
+          personaView={personaView}
+          editingPersonaId={editingPersonaId}
+          onBackdropMouseDown={handleModalBackdropMouseDown}
+          onClose={closeModal}
+        >
+          {modal === "event" && (
+            <EventModal
+              t={t}
+              mode={mode}
+              editingEventId={editingEventId}
+              eventTitle={eventTitle}
+              setEventTitle={setEventTitle}
+              eventCategory={eventCategory}
+              setEventCategory={setEventCategory}
+              categories={categories}
+              catLabel={catLabel}
+              eventDay={eventDay}
+              setEventDay={setEventDay}
+              todayKey={todayKey}
+              eventStart={eventStart}
+              setEventStart={setEventStart}
+              eventEnd={eventEnd}
+              setEventEnd={setEventEnd}
+              isPastSchedule={isPastSchedule}
+              timeToHours={timeToHours}
+              timeToMinutes={timeToMinutes}
+              getSuggestedEventTimes={getSuggestedEventTimes}
+              onSubmit={saveEvent}
+              onDelete={deleteEvent}
+              onClose={closeModal}
+            />
+          )}
+          {modal === "category" && (
+            <CategoryModal
+              t={t}
+              categoryName={categoryName}
+              setCategoryName={setCategoryName}
+              categoryColor={categoryColor}
+              setCategoryColor={setCategoryColor}
+              categoryPalette={categoryPalette}
+              neonColors={neonColors}
+              editingCategoryId={editingCategoryId}
+              onSubmit={saveCategory}
+              onDelete={deleteCategory}
+              onClose={closeModal}
+            />
+          )}
+          {modal === "join" && (
+            <JoinModal
+              t={t}
+              joinLink={joinLink}
+              setJoinLink={setJoinLink}
+              onSubmit={joinByLink}
+              onClose={closeModal}
+            />
+          )}
+          {modal === "persona" && (
+            <PersonaModal
+              t={t}
+              personaView={personaView}
+              editingPersonaId={editingPersonaId}
+              personaDraft={personaDraft}
+              setPersonaDraft={setPersonaDraft}
+              onSave={savePersonaSettings}
+              startNewPersonaDraft={startNewPersonaDraft}
+              toneLabels={TONE_LABELS}
+              personaStore={personaStore}
+              selectPersona={selectPersona}
+              editSavedPersona={editSavedPersona}
+              removePersona={removePersona}
+            />
+          )}
+          {modal === "rename-group" && activeGroup && (
+            <RenameGroupModal
+              t={t}
+              renameGroupName={renameGroupName}
+              setRenameGroupName={setRenameGroupName}
+              maxGroupNameLength={MAX_GROUP_NAME_LENGTH}
+              onSubmit={renameActiveGroup}
+              onClose={closeModal}
+            />
+          )}
+          {modal === "group" && (
+            <GroupModal
+              t={t}
+              groupName={groupName}
+              setGroupName={setGroupName}
+              maxGroupNameLength={MAX_GROUP_NAME_LENGTH}
+              onSubmit={createGroup}
+              onClose={closeModal}
+            />
+          )}
+        </ModalShell>
       )}
 
       {commonAvailabilityOpen && activeGroup && (
