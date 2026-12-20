@@ -1,9 +1,34 @@
-import { describe, expect, it } from "vitest";
-import { InProcessMcpTransport, McpClient } from "../../lib/mcp/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HttpMcpTransport, InProcessMcpTransport, McpClient } from "../../lib/mcp/client";
 import { createRiriMcpServer } from "../../lib/mcp/tools";
 import type { StudySession } from "../../lib/study-plan";
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("MCP Core (Server, Client, tools/list, tools/call)", () => {
+  it("reports JSON-RPC HTTP authentication error details", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32001, message: "UNAUTHENTICATED" },
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      )),
+    );
+    const transport = new HttpMcpTransport();
+
+    await expect(transport.request({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+    })).rejects.toThrow("MCP error (-32001): UNAUTHENTICATED");
+  });
+
   it("lists all registered Riri Schedule MCP tools via tools/list", async () => {
     const server = createRiriMcpServer();
     const client = new McpClient(new InProcessMcpTransport(server));

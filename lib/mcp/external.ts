@@ -6,9 +6,24 @@ import type {
   McpToolCallResult,
   McpToolDefinition,
 } from "./types";
+import { z } from "zod";
 
 const LOCAL_STORAGE_KEY = "riri-external-mcp-servers-v1";
 const REQUEST_TIMEOUT_MS = 15_000;
+const proxyErrorBodySchema = z.object({
+  error: z.union([
+    z.string(),
+    z.object({ message: z.string() }).passthrough(),
+  ]).optional(),
+}).passthrough();
+
+function getProxyErrorMessage(payload: unknown): string | undefined {
+  const parsed = proxyErrorBodySchema.safeParse(payload);
+  if (!parsed.success || parsed.data.error === undefined) return undefined;
+  return typeof parsed.data.error === "string"
+    ? parsed.data.error
+    : parsed.data.error.message;
+}
 
 export function validateExternalMcpUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; error: string } {
   const trimmed = rawUrl.trim();
@@ -339,16 +354,27 @@ export async function callExternalMcpViaProxy(params: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
   });
-  const payload = (await res.json()) as {
+  let responseBody: unknown;
+  try {
+    responseBody = await res.json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+
+  const payload = (
+    typeof responseBody === "object" && responseBody !== null
+      ? responseBody
+      : {}
+  ) as {
     ok?: boolean;
-    error?: string;
+    error?: string | { message: string };
     serverInfo?: { name: string; version: string };
     tools?: McpToolDefinition[];
     result?: McpToolCallResult;
     durationMs?: number;
   };
   if (!res.ok || !payload.ok) {
-    throw new Error(payload.error ?? `MCP Proxy 請求失敗（HTTP ${res.status}）`);
+    throw new Error(getProxyErrorMessage(responseBody) ?? `MCP Proxy 請求失敗（HTTP ${res.status}）`);
   }
   return {
     serverInfo: payload.serverInfo,

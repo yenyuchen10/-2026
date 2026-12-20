@@ -605,6 +605,14 @@ Epic 摘要：系統提供內建排程工具與 MCP JSON-RPC 端點，並具備�
   - Given Client 傳送無效 JSON 或不符合 JSON-RPC 的請求
   - When Server 處理請求
   - Then 回傳解析錯誤或 Invalid Request 錯誤。
+- **AC-5.2-4（權限）未登入呼叫受保護 API**
+  - Given 使用者尚未登入
+  - When 使用者呼叫需要登入的 API
+  - Then 系統回傳 HTTP 401；一般 API 使用 `UNAUTHENTICATED` Envelope，`POST /api/mcp` 使用 JSON-RPC error（code `-32001`、message `"UNAUTHENTICATED"`）。
+- **AC-5.2-5（異常）請求內容格式錯誤**
+  - Given 使用者已登入並呼叫受保護 API
+  - When 請求內容不符合該 API 的輸入格式
+  - Then 一般 API 回傳 HTTP 400 與 `VALIDATION_ERROR` Envelope；MCP JSON-RPC 端點維持 JSON-RPC 協定錯誤格式。
 
 ## 5.3 外部 MCP Server 與示範工具
 
