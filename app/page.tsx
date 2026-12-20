@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   formatMonthYear,
   getLang,
@@ -55,6 +55,8 @@ import { MAX_GROUP_NAME_LENGTH, validateGroupName } from "@/lib/groups";
 import { Icon } from "@/components/common/icon";
 import { AppSidebar } from "@/components/common/app-sidebar";
 import { AppTopbar } from "@/components/common/app-topbar";
+import { CalendarGrid } from "@/components/features/calendar/calendar-grid";
+import { CalendarToolbar } from "@/components/features/calendar/calendar-toolbar";
 import { MagicLayer } from "@/components/common/magic-layer";
 import { useLocaleHelpers } from "@/components/common/use-locale-helpers";
 import { CommonAvailabilityMatrix } from "@/components/features/groups/common-availability-matrix";
@@ -569,6 +571,66 @@ export default function Home() {
     if (item.group) return !hiddenIds.includes(item.id) && groups.some((group) => group.id === item.groupId);
     return visibleCategories.includes(item.category);
   });
+
+  function handleCalendarPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    calendarSwipeStartRef.current = { x: event.clientX, y: event.clientY };
+  }
+
+  function handleCalendarPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = calendarSwipeStartRef.current;
+    calendarSwipeStartRef.current = null;
+    if (!start) return;
+    const deltaX = event.clientX - start.x;
+    const deltaY = event.clientY - start.y;
+    if (Math.abs(deltaX) < 56 || Math.abs(deltaY) > 64) return;
+    const direction = deltaX < 0 ? 1 : -1;
+    setCalendarAnchorKey(getDateKey(shiftCalendarDate(anchorDate, calendarView, direction)));
+  }
+
+  function clearCalendarPointer() {
+    calendarSwipeStartRef.current = null;
+  }
+
+  function selectWeekView() {
+    setCalendarView("week");
+  }
+
+  function selectMonthView() {
+    setCalendarView("month");
+  }
+
+  function goToToday() {
+    setCalendarAnchorKey(null);
+  }
+
+  function showPreviousCalendarPeriod() {
+    setCalendarAnchorKey(getDateKey(shiftCalendarDate(anchorDate, calendarView, -1)));
+  }
+
+  function showNextCalendarPeriod() {
+    setCalendarAnchorKey(getDateKey(shiftCalendarDate(anchorDate, calendarView, 1)));
+  }
+
+  function openCommonAvailability() {
+    setCommonAvailabilityOpen(true);
+  }
+
+  function showCalendarFilterHint() {
+    showToast(t("cal.filterHint"));
+  }
+
+  function handleCalendarItemClick(item: ScheduleItem) {
+    if (item.masked) {
+      showToast(t("cal.privacyToast"));
+      return;
+    }
+    if (item.group) {
+      void removeItem(item);
+      return;
+    }
+    openEditEvent(item);
+  }
 
   function showToast(message: string) {
     setToast(message);
@@ -1760,81 +1822,28 @@ export default function Home() {
 
           <>
 
-          <div
-            className="calendar-toolbar"
-            onPointerDown={(event) => {
-              if (event.button !== 0) return;
-              calendarSwipeStartRef.current = { x: event.clientX, y: event.clientY };
-            }}
-            onPointerUp={(event) => {
-              const start = calendarSwipeStartRef.current;
-              calendarSwipeStartRef.current = null;
-              if (!start) return;
-              const deltaX = event.clientX - start.x;
-              const deltaY = event.clientY - start.y;
-              if (Math.abs(deltaX) < 56 || Math.abs(deltaY) > 64) return;
-              const direction = deltaX < 0 ? 1 : -1;
-              setCalendarAnchorKey(getDateKey(shiftCalendarDate(anchorDate, calendarView, direction)));
-            }}
-            onPointerCancel={() => {
-              calendarSwipeStartRef.current = null;
-            }}
-            onPointerLeave={() => {
-              calendarSwipeStartRef.current = null;
-            }}
-          >
-            <div className="view-switch" aria-label={t("cal.view")}>
-              <button
-                aria-pressed={calendarView === "week"}
-                className={calendarView === "week" ? "view-current" : ""}
-                onClick={() => setCalendarView("week")}
-                type="button"
-              >
-                {t("cal.week")}
-              </button>
-              <button
-                aria-pressed={calendarView === "month"}
-                className={calendarView === "month" ? "view-current" : ""}
-                onClick={() => setCalendarView("month")}
-                type="button"
-              >
-                {t("cal.month")}
-              </button>
-            </div>
-            <button
-              className="today-button"
-              onClick={() => setCalendarAnchorKey(null)}
-              type="button"
-            >
-              {t("cal.today")}
-            </button>
-            <div className="calendar-navigation">
-              <button
-                aria-label={calendarView === "week" ? t("cal.prevWeek") : t("cal.prevMonth")}
-                className="icon-button"
-                onClick={() => setCalendarAnchorKey(getDateKey(shiftCalendarDate(anchorDate, calendarView, -1)))}
-                type="button"
-              >
-                <span className="flip-icon"><Icon name="chevron" size={17} /></span>
-              </button>
-              <span aria-live="polite" className="week-range">
-                {calendarView === "week"
-                  ? `${dateLabel(dates[0])} — ${dateLabel(dates[6])}`
-                  : formatMonthYear(anchorDate, lang)}
-              </span>
-              <button
-                aria-label={calendarView === "week" ? t("cal.nextWeek") : t("cal.nextMonth")}
-                className="icon-button"
-                onClick={() => setCalendarAnchorKey(getDateKey(shiftCalendarDate(anchorDate, calendarView, 1)))}
-                type="button"
-              >
-                <Icon name="chevron" size={17} />
-              </button>
-            </div>
-            <div className="toolbar-spacer" />
-            {mode === "group" && activeGroup && <button className="button quiet-button" onClick={() => setCommonAvailabilityOpen(true)}><Icon name="filter" size={16} />{t("cal.commonSlots")}</button>}
-            <button className="icon-button toolbar-filter" aria-label={t("cal.showFilter")} onClick={() => showToast(t("cal.filterHint"))}><Icon name="filter" size={17} /></button>
-          </div>
+          <CalendarToolbar
+            t={t}
+            calendarView={calendarView}
+            onPointerDown={handleCalendarPointerDown}
+            onPointerUp={handleCalendarPointerUp}
+            onPointerCancel={clearCalendarPointer}
+            onPointerLeave={clearCalendarPointer}
+            onSelectWeek={selectWeekView}
+            onSelectMonth={selectMonthView}
+            onToday={goToToday}
+            onPrevious={showPreviousCalendarPeriod}
+            onNext={showNextCalendarPeriod}
+            onCommonAvailability={openCommonAvailability}
+            onShowFilterHint={showCalendarFilterHint}
+            dateLabel={dateLabel}
+            dates={dates}
+            formatMonthYear={formatMonthYear}
+            anchorDate={anchorDate}
+            lang={lang}
+            mode={mode}
+            activeGroup={activeGroup}
+          />
 
           {mode === "group" && activeGroup && (
             <div className="privacy-banner"><span className="privacy-lock">✓</span><span><strong>{t("privacy.title")}</strong>&emsp;{t("privacy.body")}</span><button onClick={() => showToast(t("privacy.moreToast"))}>{t("privacy.more")}</button></div>
@@ -1897,94 +1906,33 @@ export default function Home() {
               </div>
             </section>
           )}
-          <div className="calendar-card">
-            <div className="calendar-scroll">
-              {calendarView === "week" ? (
-              <div aria-label={t("cal.weekGrid")} className="calendar-grid" role="grid">
-                <div className="calendar-corner"><span>GMT+8</span></div>
-                {dates.map((date) => (
-                  <div className={`day-heading ${getDateKey(date) === todayKey ? "is-today" : ""}`} key={getDateKey(date)}>
-                    <span>{weekdayLabel(date)}</span><strong>{dateLabel(date)}</strong>
-                    {getDateKey(date) === todayKey && <i />}
-                  </div>
-                ))}
-                <div className="time-column" style={{ height: hours.length * HOUR_HEIGHT }}>
-                  {hours.map((hour) => <div className="hour-label" key={hour}>{String(hour).padStart(2, "0")}:00</div>)}
-                </div>
-                {dates.map((date) => (
-                  <div className="day-column" key={getDateKey(date)} style={{ height: hours.length * HOUR_HEIGHT }}>
-                    {hours.map((hour) => <div className="hour-cell" key={hour} />)}
-                    {layoutLanes(visibleItems.filter((item) => item.date === getDateKey(date))).map(({ item, lane, lanes }) => {
-                      const color = itemColor(item, categories, memberNeonColors);
-                      return (
-                        <button
-                          key={item.id}
-                          className={`event-card ${item.masked ? "masked-card" : ""} ${item.group ? "group-card" : ""}`}
-                          title={item.masked ? t("cal.busyOf", { name: memberName(item.ownerId) }) : titleOf(item)}
-                          style={{
-                            left: `calc(${(lane / lanes) * 100}% + 2px)`,
-                            right: "auto",
-                            width: `calc(${100 / lanes}% - 4px)`,
-                            top: `${(Math.max(item.start, DAY_START) - DAY_START) * HOUR_HEIGHT + 2}px`,
-                            height: `${Math.max((item.end - Math.max(item.start, DAY_START)) * HOUR_HEIGHT - 4, 36)}px`,
-                            ...(item.masked
-                              ? { backgroundColor: color.softColor, borderLeftColor: color.color }
-                              : neonCardStyle(neonColor(item, categories, house))),
-                          }}
-                          onClick={() => item.masked ? showToast(t("cal.privacyToast"))
-                            : item.group ? void removeItem(item) : openEditEvent(item)}
-                        >
-                          <span className="event-title" style={item.masked ? undefined : { color: `color-mix(in srgb, ${neonColor(item, categories, house)} 72%, #fff)`, textShadow: "0 1px 2px rgba(0, 0, 0, 0.45)" }}>{titleOf(item)}</span>
-                          <span className="event-time" style={item.masked ? undefined : { color: "rgba(255, 255, 255, 0.72)", textShadow: "0 1px 2px rgba(0, 0, 0, 0.45)" }}>{formatTime(item.start)} – {formatTime(item.end)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-              ) : (
-                <div className="month-grid" role="grid" aria-label={t("cal.monthGrid")}>
-                  {WEEKDAY_NAMES[lang].map((day) => (
-                    <div className="month-weekday" key={day} role="columnheader">{day}</div>
-                  ))}
-                  {dates.map((date) => {
-                    const dateItems = visibleItems.filter((item) => item.date === getDateKey(date));
-                    const isOutsideMonth = date.getMonth() !== anchorDate.getMonth();
-                    return (
-                      <div
-                        aria-label={`${weekdayLabel(date)} ${dateLabel(date)}`}
-                        className={`month-day ${isOutsideMonth ? "outside-month" : ""} ${getDateKey(date) === todayKey ? "is-today" : ""}`}
-                        key={getDateKey(date)}
-                        role="gridcell"
-                      >
-                        <span className="month-day-number">{date.getDate()}</span>
-                        <div className="month-day-events">
-                          {dateItems.slice(0, 3).map((item) => (
-                            <span
-                              className={`month-event ${item.masked ? "masked" : ""} ${item.group ? "group" : ""}`}
-                              key={item.id}
-                              style={{
-                                ...(item.masked
-                                  ? { borderLeftColor: itemColor(item, categories, memberNeonColors).color }
-                                  : neonCardStyle(neonColor(item, categories, house))),
-                              }}
-                              title={`${titleOf(item)}・${dateLabel(date)} ${String(Math.floor(item.start)).padStart(2, "0")}:${item.start % 1 ? "30" : "00"}`}
-                            >
-                              {titleOf(item)}
-                            </span>
-                          ))}
-                          {dateItems.length > 3 && (
-                            <span className="month-more">{t("cal.more", { n: dateItems.length - 3 })}</span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-            <div className="calendar-footnote"><span>{t("cal.total", { n: visibleItems.length })}</span><span>{t("cal.tz")}</span></div>
-          </div>
+          <CalendarGrid
+            t={t}
+            calendarView={calendarView}
+            dates={dates}
+            lang={lang}
+            weekdayNames={WEEKDAY_NAMES}
+            getDateKey={getDateKey}
+            todayKey={todayKey}
+            anchorDate={anchorDate}
+            dateLabel={dateLabel}
+            weekdayLabel={weekdayLabel}
+            titleOf={titleOf}
+            hours={hours}
+            hourHeight={HOUR_HEIGHT}
+            dayStart={DAY_START}
+            visibleItems={visibleItems}
+            categories={categories}
+            memberNeonColors={memberNeonColors}
+            house={house}
+            layoutLanes={layoutLanes}
+            itemColor={itemColor}
+            neonCardStyle={neonCardStyle}
+            neonColor={neonColor}
+            formatTime={formatTime}
+            memberName={memberName}
+            onItemClick={handleCalendarItemClick}
+          />
 
           {mode === "personal" && userItems.some((item) => hiddenIds.includes(item.id)) && (
             <button type="button" className="add-category" onClick={() => saveHidden([])}>{t("hidden.restore", { n: userItems.filter((item) => hiddenIds.includes(item.id)).length })}</button>
