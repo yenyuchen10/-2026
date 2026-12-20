@@ -42,13 +42,14 @@
 
 ### 2.1 未使用或尚未採用的技術
 
-目前程式沒有使用下列原架構文件曾提到的工具或層：
+目前已採用 Zod，但僅用於 Route Handler 的輸入驗證；不是全專案資料驗證方案。API 共用工具集中於 `lib/api/`，Supabase Server Client 位於 `lib/supabase/server.ts`。
+
+目前程式仍未使用或建立下列原架構文件曾提到的工具或層：
 
 - 未使用 shadcn/ui 或 Radix UI 元件套件。
-- 未使用 Zod 作為全專案資料驗證方案。
 - 未使用 Vercel AI SDK；Gemini API 由 `fetch()` 直接呼叫。
-- 未建立獨立的 Supabase Server Client 模組；主要資料操作由瀏覽器端 Client 執行。
-- 未建立 `app/(dashboard)`、`components/ui`、`types/database.types.ts`、`lib/api` 等原文件描述的目錄。
+- 主要資料操作仍由瀏覽器端 Supabase Client 執行；Server Client 僅供伺服器端使用。
+- 未建立 `app/(dashboard)`、`components/ui`、`types/database.types.ts` 等原文件描述的目錄。
 
 ## 3. 專案目錄與模組責任
 
@@ -92,6 +93,7 @@
 │   ├── invite.ts                    # 小組邀請碼暫存與連結處理
 │   ├── schedules.ts                 # 時間區間、衝突、空檔與隱私純函式
 │   ├── study-plan.ts                # 考試倒數讀書計畫與策略規則
+│   ├── api/                          # Route Handler 共用 API 回應與輸入驗證工具
 │   ├── mcp/
 │   │   ├── client.ts                # MCP Client 與傳輸介面
 │   │   ├── external.ts              # 外部 MCP HTTP／SSE 連線
@@ -101,6 +103,7 @@
 │   │   └── types.ts                 # MCP 型別
 │   └── supabase/
 │       ├── client.ts                # Supabase Browser Client
+│       ├── server.ts                # Supabase Server Client
 │       └── config.ts                # Supabase URL 與 publishable key
 ├── supabase/
 │   └── migrations/
@@ -313,20 +316,24 @@ flowchart TD
 
 ## 7. API 路由與回應格式
 
-目前 API 並沒有共用的 `{ success, data, error }` Envelope；各 Route Handler 依用途回傳不同格式。
+Route Handler 輸入驗證使用 Zod。新增的驗證失敗以 HTTP 400 回傳 Envelope `{ success: false, error: { code, message } }`，`code` 為 `VALIDATION_ERROR`；未登入呼叫受保護 API 時以 HTTP 401 回傳相同 Envelope，`code` 為 `UNAUTHENTICATED`。MCP JSON-RPC 端點維持 JSON-RPC 錯誤格式；未登入呼叫受保護的 `/api/mcp` 時，以 HTTP 401 回傳 JSON-RPC error，`code: -32001`、`message: "UNAUTHENTICATED"`。
+
+所有端點既有的成功回應格式均維持不變。JSON-RPC 端點的協定錯誤也維持 JSON-RPC 格式。
 
 | 方法與路徑 | 用途 | 實際回應概況 | 目前認證狀態 |
 |---|---|---|---|
-| `POST /api/ai/butler` | 呼叫 Gemini AI 管家 | 成功時回傳 `runGeminiButlerLoop()` 結果；錯誤時可能回傳 `{ mode: "error", error }`。空白訊息回 HTTP 400。 | Route Handler 本身未檢查登入身分。 |
-| `GET /api/mcp` | 查看內建 MCP 工具 | `{ ok, protocolVersion, serverInfo, toolsCount, tools }` | Route Handler 本身未檢查登入身分。 |
-| `POST /api/mcp` | 執行內建 MCP JSON-RPC | 回傳 JSON-RPC response；解析錯誤時回 HTTP 400 與 JSON-RPC error。 | Route Handler 本身未檢查登入身分。 |
-| `POST /api/mcp/demo` | 執行示範 MCP 工具 | 回傳 JSON-RPC response。 | Route Handler 本身未檢查登入身分。 |
-| `POST /api/mcp/proxy` | 呼叫外部 MCP Server | 成功時 `{ ok: true, ...output }`；失敗時 `{ ok: false, error }`。 | Route Handler 本身未檢查登入身分。 |
+| `POST /api/ai/butler` | 呼叫 Gemini AI 管家 | 成功時回傳 `runGeminiButlerLoop()` 結果，格式不變；驗證失敗使用 HTTP 400 Envelope。 | 需登入。 |
+| `GET /api/mcp` | 查看內建 MCP 工具 | 成功時 `{ ok, protocolVersion, serverInfo, toolsCount, tools }`，格式不變；未登入時回 HTTP 401 JSON-RPC error（`-32001`、`UNAUTHENTICATED`）。 | 需登入。 |
+| `POST /api/mcp` | 執行內建 MCP JSON-RPC | 成功時回傳 JSON-RPC response，格式不變；未登入時為 HTTP 401 JSON-RPC error（`-32001`、`UNAUTHENTICATED`）。 | 需登入。 |
+| `POST /api/mcp/demo` | 執行示範 MCP 工具 | 回傳 JSON-RPC response，格式不變。 | 公開，不需登入。 |
+| `POST /api/mcp/proxy` | 呼叫外部 MCP Server | 成功時 `{ ok: true, ...output }`，格式不變；新增的驗證／認證錯誤使用 Envelope。 | 需登入。 |
+
+`/api/mcp/demo` 維持公開，因為 `mcp-hub-view` 會經由 `/api/mcp/proxy` 由伺服器端呼叫此端點，不應要求該伺服器端呼叫者另行提供使用者 Session。E2E 測試僅在 development、`E2E_TEST_MODE=true` 且請求帶有 `riri-e2e-session` cookie 時繞過受保護 API 的登入檢查；此機制不適用於 production。
 
 ### 7.1 安全注意事項
 
 - `proxy.ts` 的 matcher 明確排除 `/api`，所以不能把頁面登入保護視為 API 的存取控制。
-- 所有需要使用者身分或個人資料的 API，正式部署前都必須自行驗證 Supabase Session，並在伺服器端確認資源權限。
+- 所有標示為需登入的 API 都必須自行驗證 Supabase Session，並在伺服器端確認資源權限。
 - 直接由瀏覽器操作資料表時，資料安全須仰賴 Supabase RLS。請勿只依賴前端是否顯示某個按鈕。
 - `mcp_servers` migration 已對該資料表設定 RLS，但其他資料表與 RPC 的政策必須另行確認。
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` 是公開用的 publishable key；不得將 service-role／secret key 放進任何 `NEXT_PUBLIC_` 變數。
@@ -345,7 +352,7 @@ npm run build
 
 - Vitest 設定只收集 `tests/unit/**/*.test.ts`。
 - Playwright 設定位於 `playwright.config.ts`，使用 Desktop Chrome，Base URL 為 `http://127.0.0.1:3100`，並自動啟動 `npm run dev -- --hostname 127.0.0.1 --port 3100`。
-- Playwright E2E 使用隔離的 Supabase Auth／REST 假資料；只有 development server 設定 `E2E_TEST_MODE=true` 且請求帶有 E2E session cookie 時，頁面 Proxy 才略過 Session 驗證。Production 不接受此測試模式。
+- Playwright E2E 使用隔離的 Supabase Auth／REST 假資料；只有 development server 設定 `E2E_TEST_MODE=true` 且請求帶有 `riri-e2e-session` cookie 時，頁面 Proxy 與受保護 API 才略過 Session 驗證。Production 不接受此測試模式。
 - `npm run test:e2e` 對應 `playwright test`。
 
 ### 8.2 測試涵蓋範圍

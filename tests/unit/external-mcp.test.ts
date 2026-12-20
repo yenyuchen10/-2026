@@ -1,14 +1,49 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildQualifiedToolMap,
   runGeminiButlerLoop,
   sanitizeGeminiParameters,
 } from "../../lib/ai-gemini";
 import { DEFAULT_AI_PERSONA } from "../../lib/ai-persona";
-import { parseSseEvents, validateExternalMcpUrl } from "../../lib/mcp/external";
+import {
+  callExternalMcpViaProxy,
+  parseSseEvents,
+  validateExternalMcpUrl,
+} from "../../lib/mcp/external";
 import type { ExternalMcpServerConfig, McpToolDefinition } from "../../lib/mcp/types";
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("External MCP Client & Gemini Tool Calling", () => {
+  it("reads Envelope error messages from the MCP proxy API", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(
+        JSON.stringify({
+          success: false,
+          error: { code: "UNAUTHENTICATED", message: "請先登入。" },
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      )),
+    );
+
+    await expect(callExternalMcpViaProxy({
+      action: "test",
+      server: {
+        id: "server-1",
+        name: "Test server",
+        url: "https://example.com/mcp",
+        transport: "http",
+        enabled: true,
+        requireConfirmation: false,
+        createdAt: "",
+        updatedAt: "",
+      },
+    })).rejects.toThrow("請先登入。");
+  });
+
   it("validates http and https MCP URLs and rejects unsafe schemes", () => {
     expect(validateExternalMcpUrl("https://mcp.example.com/sse").ok).toBe(true);
     expect(validateExternalMcpUrl("http://localhost:3001/mcp").ok).toBe(true);

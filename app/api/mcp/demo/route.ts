@@ -1,6 +1,22 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { McpServer } from "@/lib/mcp/server";
-import type { JsonRpcRequest } from "@/lib/mcp/types";
+import type { JsonRpcId, JsonRpcRequest } from "@/lib/mcp/types";
+
+const mcpBodySchema = z.object({
+  jsonrpc: z.unknown().optional(),
+  id: z.unknown().optional(),
+  method: z.unknown().optional(),
+  params: z.unknown().optional(),
+}).passthrough();
+const jsonRpcIdSchema = z.union([z.string(), z.number(), z.null()]);
+
+function jsonRpcError(id: JsonRpcId, code: number, message: string, status = 200) {
+  return NextResponse.json(
+    { jsonrpc: "2.0", id, error: { code, message } },
+    { status },
+  );
+}
 
 function createDemoMcpServer() {
   const server = new McpServer({ name: "riri-demo-mcp", version: "1.0.0" });
@@ -88,22 +104,49 @@ function createDemoMcpServer() {
 }
 
 export async function POST(request: Request) {
+  let rawBody: unknown;
   try {
-    const rpc = (await request.json()) as JsonRpcRequest;
+    rawBody = await request.json();
+  } catch (error) {
+    return jsonRpcError(
+      null,
+      -32700,
+      error instanceof Error ? error.message : "Parse error",
+      400,
+    );
+  }
+
+  const parsed = mcpBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return jsonRpcError(null, -32600, "Invalid Request");
+  }
+
+  const { jsonrpc, method, params } = parsed.data;
+  const parsedId =
+    parsed.data.id === undefined ? undefined : jsonRpcIdSchema.safeParse(parsed.data.id);
+  const responseId = parsedId?.success ? parsedId.data : null;
+  if ((parsedId && !parsedId.success) || jsonrpc !== "2.0" || typeof method !== "string") {
+    return jsonRpcError(responseId, -32600, "Invalid Request");
+  }
+
+  const requestId = parsed.data.id === undefined ? undefined : (parsed.data.id as JsonRpcId);
+  const rpc = {
+    jsonrpc: "2.0",
+    ...(requestId === undefined ? {} : { id: requestId }),
+    method,
+    ...(params === undefined ? {} : { params }),
+  } as JsonRpcRequest;
+
+  try {
     const server = createDemoMcpServer();
     const response = await server.handleJsonRpc(rpc, {});
     return NextResponse.json(response);
   } catch (error) {
-    return NextResponse.json(
-      {
-        jsonrpc: "2.0",
-        id: null,
-        error: {
-          code: -32700,
-          message: error instanceof Error ? error.message : "Parse error",
-        },
-      },
-      { status: 400 },
+    return jsonRpcError(
+      responseId,
+      -32700,
+      error instanceof Error ? error.message : "Parse error",
+      400,
     );
   }
 }

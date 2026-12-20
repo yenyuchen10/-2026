@@ -7,6 +7,14 @@ import type {
   McpToolCallResult,
   McpToolDefinition,
 } from "./types";
+import { z } from "zod";
+
+const httpErrorBodySchema = z.object({
+  error: z.object({
+    code: z.union([z.number(), z.string()]).optional(),
+    message: z.string(),
+  }).passthrough(),
+}).passthrough();
 
 export interface McpTransport {
   request(rpc: JsonRpcRequest): Promise<JsonRpcResponse>;
@@ -37,6 +45,18 @@ export class HttpMcpTransport implements McpTransport {
       body: JSON.stringify(context ? { ...rpc, context } : rpc),
     });
     if (!response.ok) {
+      let responseBody: unknown;
+      try {
+        responseBody = await response.json();
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+
+      const parsedError = httpErrorBodySchema.safeParse(responseBody);
+      if (parsedError.success) {
+        const code = parsedError.data.error.code ?? response.status;
+        throw new Error(`MCP error (${code}): ${parsedError.data.error.message}`);
+      }
       throw new Error(`MCP HTTP error: ${response.status}`);
     }
     return (await response.json()) as JsonRpcResponse;
