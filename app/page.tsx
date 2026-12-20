@@ -38,7 +38,6 @@ import { PERIOD_GUIDE, planFromMessage } from "@/lib/ai-butler";
 import { buildInviteLink, clearPendingInvite, getPendingInvite } from "@/lib/invite";
 import { hasTimeConflict, isPastSchedule, isValidTimeRange } from "@/lib/schedules";
 import {
-  findRescheduleMoves as calculateRescheduleMoves,
   getConflictingItems as calculateConflictingItems,
   getGroupBusyRanges as calculateGroupBusyRanges,
   getLongRepeatSeries as calculateLongRepeatSeries,
@@ -47,7 +46,9 @@ import {
   getSchedulingConflicts as calculateSchedulingConflicts,
   hasProposalConflict as calculateProposalConflict,
   updateRepeatSeriesDates as calculateRepeatSeriesDates,
+  validateProposalForSave,
 } from "@/lib/schedules/proposal";
+import { persistPersonalProposal } from "@/lib/schedules/proposal-persistence";
 import { MAX_GROUP_NAME_LENGTH, validateGroupName } from "@/lib/groups";
 import { LogoutButton } from "@/components/common/logout-button";
 import { ThemeToggle } from "@/components/common/theme-toggle";
@@ -73,7 +74,6 @@ import {
   getGroupInvite,
   insertGroup,
   insertGroupEvent,
-  insertGroupEvents,
   insertGroupOwnerMembership,
   joinGroupByInvite,
   loadGroupBusy,
@@ -85,6 +85,7 @@ import {
   setGroupBusySharing,
   upsertGroupMemberColor,
 } from "@/lib/groups/repository";
+import { persistGroupProposal } from "@/lib/groups/proposal-persistence";
 import {
   chatStorageKey,
   fixedStorageKey,
@@ -1539,10 +1540,6 @@ export default function Home() {
     setProposal(pendingSlotConflict.preferred);
   }
 
-  function findRescheduleMoves(items: Proposal[], conflicts: ScheduleItem[]): RescheduleMove[] | null {
-    return calculateRescheduleMoves(items, conflicts, calendarItems, todayKey, new Date());
-  }
-
   async function replaceConflictingEvent(target: ScheduleItem, item: Proposal, signature: string) {
     const { data: authData } = await supabase.auth.getUser();
     if (!authData.user) { showToast(t("toast.loginToSaveAi")); return; }
@@ -1587,73 +1584,60 @@ export default function Home() {
 
   async function confirmProposal() {
     if (!proposal || proposal.length === 0) return;
-    const signature = getProposalSignature(proposal);
-    if (confirmedProposalSignatures.current.has(signature)) {
+    const validation = validateProposalForSave({
+      proposal,
+      confirmedSignatures: confirmedProposalSignatures.current,
+      replacementTarget,
+      calendarItems,
+      mode,
+      activeGroupId,
+      currentUserId,
+      groups,
+      userItems,
+      otherBusy,
+      lockedIds,
+      todayKey,
+      now: new Date(),
+      dayStart: DAY_START,
+    });
+    if (validation.kind === "already-confirmed") {
       setProposal(null);
       setReplacementTarget(null);
       return;
     }
-
-    if (proposal.some((item) => !item.date || !isValidTimeRange(item) || item.start < DAY_START || item.end > 24)) {
+    if (validation.kind === "invalid-time") {
       showToast(t("toast.checkTime"));
       return;
     }
-    if (proposal.some((item) => isPastSchedule(item.date, item.start))) {
+    if (validation.kind === "past-time") {
       showToast(t("toast.noPast"));
       return;
     }
-    if (replacementTarget) {
-      const conflicts = getConflictingItems(proposal);
-      if (proposal.length === 1 && conflicts.length === 1 && conflicts[0].id === replacementTarget.id) {
-        if (replacementTarget.group || replacementTarget.masked) {
-          showToast(t("toast.conflict"));
-          return;
-        }
-        await replaceConflictingEvent(replacementTarget, proposal[0], signature);
-        return;
-      }
-      if (conflicts.length > 0) {
-        showToast(t("toast.conflict"));
-        return;
-      }
-    }
-    const hasConflict = proposal.some((item, index) => hasProposalConflict(item)
-      || proposal.slice(index + 1).some((other) => other.date === item.date && hasTimeConflict(item, [other])));
-    if (hasConflict) {
-      const conflicts = getConflictingItems(proposal);
-      if (proposal.some((item) => item.group)
-        || !proposal.some((item) => item.locked)
-        || conflicts.length === 0
-        || conflicts.some((item) => item.group || lockedIds.includes(item.id))) {
-        showToast(t("toast.conflict"));
-        return;
-      }
-      const movements = findRescheduleMoves(proposal, conflicts);
-      if (!movements) {
-        const deadline = proposal.reduce((latest, item) => item.date > latest ? item.date : latest, todayKey);
-        const days = Math.max(0, Math.round(
-          (parseDateKey(deadline).getTime() - parseDateKey(todayKey).getTime()) / 86_400_000,
-        ));
-        showToast(t("x.rescheduleNoRoom", {
-          days,
-          titles: conflicts.map((item) => item.title).join(t("list.sep")),
-        }));
-        return;
-      }
-      setPendingReschedule({ movements, signature });
+    if (validation.kind === "replace-conflict") {
+      await replaceConflictingEvent(validation.target, validation.proposal, validation.signature);
       return;
     }
+    if (validation.kind === "conflict") {
+      showToast(t("toast.conflict"));
+      return;
+    }
+    if (validation.kind === "needs-reschedule") {
+      setPendingReschedule({ movements: validation.movements, signature: validation.signature });
+      return;
+    }
+    if (validation.kind === "reschedule-unavailable") {
+      showToast(t("x.rescheduleNoRoom", {
+        days: validation.days,
+        titles: validation.conflicts.map((item) => item.title).join(t("list.sep")),
+      }));
+      return;
+    }
+    const signature = validation.signature;
     setPendingReschedule(null);
     const { data: authData } = await supabase.auth.getUser();
     if (!authData.user) { showToast(t("toast.loginToSaveAi")); return; }
     if (proposal.some((item) => item.group)) {
-      const groupRows = proposal.map((item) => ({
-        group_id: item.groupId,
-        title: item.title,
-        start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
-        end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
-      }));
-      const { data: savedGroupRows, error: groupSaveError } = await insertGroupEvents(supabase, groupRows);
+      const { data: savedGroupRows, error: groupSaveError } = await persistGroupProposal(supabase, { proposal });
       if (groupSaveError || !savedGroupRows || savedGroupRows.length !== proposal.length) {
         showToast(t("toast.groupPlanFail", { msg: groupSaveError?.message ?? t("common.countMismatch") }));
         return;
@@ -1670,18 +1654,11 @@ export default function Home() {
       showToast(t("toast.groupPlanSaved"));
       return;
     }
-    const rows = proposal.map((item) => {
-      const category = categories.find((entry) => entry.name === item.category) ?? categories[0];
-      return {
-        owner_id: authData.user!.id,
-        category_id: category?.id ?? null,
-        title: item.title,
-        start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
-        end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
-        is_group_public: false,
-      };
+    const { data: savedRows, error } = await persistPersonalProposal(supabase, {
+      proposal,
+      categories,
+      userId: authData.user.id,
     });
-    const { data: savedRows, error } = await insertUserEvents(supabase, rows);
     if (error || !savedRows || savedRows.length !== proposal.length) {
       showToast(t("toast.aiPlanFail", { msg: error?.message ?? t("common.countMismatch") }));
       return;

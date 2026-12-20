@@ -1,6 +1,12 @@
 import { getDateKey, parseDateKey } from "../calendar";
 import { resolveSchedulingCategory } from "../ai-scheduling";
-import { findAvailableRanges, hasTimeConflict, isPastSchedule, type TimeRange } from "./index";
+import {
+  findAvailableRanges,
+  hasTimeConflict,
+  isPastSchedule,
+  isValidTimeRange,
+  type TimeRange,
+} from "./index";
 import type {
   GroupInfo,
   LongRepeatSeries,
@@ -310,4 +316,96 @@ export function findRescheduleMoves(
     movements.push(movement);
   }
   return movements;
+}
+
+export type ProposalValidationInput = {
+  proposal: Proposal[];
+  confirmedSignatures: ReadonlySet<string>;
+  replacementTarget: ScheduleItem | null;
+  calendarItems: ScheduleItem[];
+  mode: "personal" | "group";
+  activeGroupId: string | null;
+  currentUserId: string;
+  groups: GroupInfo[];
+  userItems: ScheduleItem[];
+  otherBusy: OtherBusyItem[];
+  lockedIds: string[];
+  todayKey: string;
+  now: Date;
+  dayStart: number;
+};
+
+export type ProposalValidationResult =
+  | { kind: "already-confirmed"; signature: string }
+  | { kind: "invalid-time" }
+  | { kind: "past-time" }
+  | { kind: "conflict" }
+  | { kind: "replace-conflict"; signature: string; target: ScheduleItem; proposal: Proposal }
+  | { kind: "needs-reschedule"; signature: string; movements: RescheduleMove[] }
+  | { kind: "reschedule-unavailable"; days: number; conflicts: ScheduleItem[] }
+  | { kind: "save"; signature: string };
+
+export function validateProposalForSave(input: ProposalValidationInput): ProposalValidationResult {
+  const { proposal } = input;
+  const signature = getProposalSignature(proposal);
+  if (input.confirmedSignatures.has(signature)) {
+    return { kind: "already-confirmed", signature };
+  }
+
+  if (proposal.some((item) => !item.date || !isValidTimeRange(item) || item.start < input.dayStart || item.end > 24)) {
+    return { kind: "invalid-time" };
+  }
+  if (proposal.some((item) => isPastSchedule(item.date, item.start, input.now))) {
+    return { kind: "past-time" };
+  }
+  if (input.replacementTarget) {
+    const conflicts = getConflictingItems(proposal, input.calendarItems);
+    if (proposal.length === 1 && conflicts.length === 1 && conflicts[0].id === input.replacementTarget.id) {
+      if (input.replacementTarget.group || input.replacementTarget.masked) {
+        return { kind: "conflict" };
+      }
+      return {
+        kind: "replace-conflict",
+        signature,
+        target: input.replacementTarget,
+        proposal: proposal[0],
+      };
+    }
+    if (conflicts.length > 0) return { kind: "conflict" };
+  }
+  const hasConflict = proposal.some((item, index) => hasProposalConflict(item, {
+    now: input.now,
+    groups: input.groups,
+    currentUserId: input.currentUserId,
+    otherBusy: input.otherBusy,
+    calendarItems: input.calendarItems,
+    userItems: input.userItems,
+  }) || proposal.slice(index + 1).some((other) => (
+    other.date === item.date && hasTimeConflict(item, [other])
+  )));
+  if (hasConflict) {
+    const conflicts = getConflictingItems(proposal, input.calendarItems);
+    if (proposal.some((item) => item.group)
+      || !proposal.some((item) => item.locked)
+      || conflicts.length === 0
+      || conflicts.some((item) => item.group || input.lockedIds.includes(item.id))) {
+      return { kind: "conflict" };
+    }
+    const movements = findRescheduleMoves(
+      proposal,
+      conflicts,
+      input.calendarItems,
+      input.todayKey,
+      input.now,
+    );
+    if (!movements) {
+      const deadline = proposal.reduce((latest, item) => item.date > latest ? item.date : latest, input.todayKey);
+      const days = Math.max(0, Math.round(
+        (parseDateKey(deadline).getTime() - parseDateKey(input.todayKey).getTime()) / 86_400_000,
+      ));
+      return { kind: "reschedule-unavailable", days, conflicts };
+    }
+    return { kind: "needs-reschedule", signature, movements };
+  }
+  return { kind: "save", signature };
 }

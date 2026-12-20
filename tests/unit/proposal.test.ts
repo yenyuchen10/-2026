@@ -8,6 +8,7 @@ import {
   getProposalSignature,
   getSchedulingConflicts,
   updateRepeatSeriesDates,
+  validateProposalForSave,
 } from "../../lib/schedules/proposal";
 import type { GroupInfo, Proposal, ScheduleItem } from "../../lib/schedules/types";
 
@@ -30,7 +31,47 @@ const scheduleItem = (overrides: Partial<ScheduleItem> = {}): ScheduleItem => ({
   ...overrides,
 });
 
+const validationInput = (overrides: Partial<Parameters<typeof validateProposalForSave>[0]> = {}) => ({
+  proposal: [proposal()],
+  confirmedSignatures: new Set<string>(),
+  replacementTarget: null,
+  calendarItems: [],
+  mode: "personal" as const,
+  activeGroupId: null,
+  currentUserId: "user-1",
+  groups: [],
+  userItems: [],
+  otherBusy: [],
+  lockedIds: [],
+  todayKey: "2026-12-20",
+  now: new Date("2026-12-20T09:00:00"),
+  dayStart: 6,
+  ...overrides,
+});
+
 describe("proposal conflict calculations", () => {
+  it("AC-2.3-1 allows a valid proposal to proceed to persistence", () => {
+    expect(validateProposalForSave(validationInput())).toEqual({
+      kind: "save",
+      signature: getProposalSignature([proposal()]),
+    });
+  });
+
+  it("AC-2.3-3 rejects a proposal when a new overlapping event exists", () => {
+    expect(validateProposalForSave(validationInput({
+      calendarItems: [scheduleItem()],
+    }))).toEqual({ kind: "conflict" });
+  });
+
+  it("AC-1.2-6 rejects past schedules and times before the earliest schedulable time", () => {
+    expect(validateProposalForSave(validationInput({
+      proposal: [proposal({ start: 5, end: 6 })],
+    }))).toEqual({ kind: "invalid-time" });
+    expect(validateProposalForSave(validationInput({
+      proposal: [proposal({ date: "2026-12-19" })],
+    }))).toEqual({ kind: "past-time" });
+  });
+
   it("AC-1.4-2 detects overlapping items on the same day and ignores adjacent or masked items", () => {
     const conflicts = getConflictingItems(
       [proposal()],
