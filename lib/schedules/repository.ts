@@ -1,5 +1,7 @@
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import type { CategoryRow, UserEventRow } from "./mappers";
+import { formatTime } from "./time";
+import type { Category, Proposal, RescheduleMove } from "./types";
 
 export type DbResult<T> = { data: T | null; error: PostgrestError | null };
 
@@ -183,4 +185,71 @@ export async function deleteUserEvents(
 ): Promise<DbResult<IdRow[]>> {
   const { data, error } = await supabase.from("events").delete().in("id", ids).select("id");
   return { data: data as IdRow[] | null, error };
+}
+
+export type RescheduleAndSaveResult =
+  | { kind: "success"; data: IdRow[] }
+  | { kind: "update-failed"; error: PostgrestError | null; rollbackFailed: boolean }
+  | { kind: "insert-failed"; error: PostgrestError | null; rollbackFailed: boolean };
+
+export async function rescheduleAndSaveUserEvents(
+  supabase: SupabaseClient,
+  input: {
+    movements: RescheduleMove[];
+    proposal: Proposal[];
+    categories: Category[];
+    userId: string;
+  },
+): Promise<RescheduleAndSaveResult> {
+  const changed: RescheduleMove[] = [];
+  for (const movement of input.movements) {
+    const { data, error } = await updateUserEventTimes(
+      supabase,
+      movement.item.id,
+      new Date(`${movement.date}T${formatTime(movement.start)}:00`).toISOString(),
+      new Date(`${movement.date}T${formatTime(movement.end)}:00`).toISOString(),
+    );
+    if (error || !data?.length) {
+      let rollbackFailed = false;
+      for (const previous of [...changed].reverse()) {
+        const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
+          supabase,
+          previous.item.id,
+          new Date(`${previous.item.date}T${formatTime(previous.item.start)}:00`).toISOString(),
+          new Date(`${previous.item.date}T${formatTime(previous.item.end)}:00`).toISOString(),
+        );
+        rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
+      }
+      return { kind: "update-failed", error, rollbackFailed };
+    }
+    changed.push(movement);
+  }
+
+  const rows: NewUserEvent[] = input.proposal.map((item) => {
+    const category = input.categories.find((entry) => entry.name === item.category) ?? input.categories[0];
+    return {
+      owner_id: input.userId,
+      category_id: category?.id ?? null,
+      title: item.title,
+      start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
+      end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
+      is_group_public: false,
+    };
+  });
+  const { data, error } = await insertUserEvents(supabase, rows);
+  if (error || !data || data.length !== input.proposal.length) {
+    let rollbackFailed = false;
+    for (const movement of [...changed].reverse()) {
+      const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
+        supabase,
+        movement.item.id,
+        new Date(`${movement.item.date}T${formatTime(movement.item.start)}:00`).toISOString(),
+        new Date(`${movement.item.date}T${formatTime(movement.item.end)}:00`).toISOString(),
+      );
+      rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
+    }
+    return { kind: "insert-failed", error, rollbackFailed };
+  }
+
+  return { kind: "success", data };
 }

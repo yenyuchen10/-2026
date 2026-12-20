@@ -1,4 +1,4 @@
-import { getDateKey } from "@/lib/calendar";
+import { getDateKey } from "../calendar";
 import type { Category, ScheduleItem } from "./types";
 
 export type CategoryRow = {

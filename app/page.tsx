@@ -13,7 +13,6 @@ import {
   type TranslationKey,
 } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
-import { isGroupScheduleShortcut, resolveSchedulingCategory } from "@/lib/ai-scheduling";
 import { createRiriMcpServer } from "@/lib/mcp/tools";
 import { InProcessMcpTransport, McpClient } from "@/lib/mcp/client";
 import type { McpExecutionRecord } from "@/lib/mcp/types";
@@ -34,9 +33,27 @@ import {
   type SavedAiPersona,
 } from "@/lib/ai-persona";
 import { type PlanMode, type StudySession } from "@/lib/study-plan";
-import { PERIOD_GUIDE, planFromMessage } from "@/lib/ai-butler";
+import { PERIOD_GUIDE } from "@/lib/ai-butler";
+import {
+  buildButlerContext,
+  buildPlan as createPlan,
+  buildPreferredPlan as createPreferredPlan,
+  toProposals as mapButlerProposals,
+} from "@/lib/schedules/butler-context";
 import { buildInviteLink, clearPendingInvite, getPendingInvite } from "@/lib/invite";
-import { findAvailableRanges, hasTimeConflict, isPastSchedule, isValidTimeRange, type TimeRange } from "@/lib/schedules";
+import { hasTimeConflict, isPastSchedule, isValidTimeRange } from "@/lib/schedules";
+import {
+  getConflictingItems as calculateConflictingItems,
+  getGroupBusyRanges as calculateGroupBusyRanges,
+  getLongRepeatSeries as calculateLongRepeatSeries,
+  getNearTermAlternatives as calculateNearTermAlternatives,
+  getProposalSignature,
+  getSchedulingConflicts as calculateSchedulingConflicts,
+  hasProposalConflict as calculateProposalConflict,
+  updateRepeatSeriesDates as calculateRepeatSeriesDates,
+  validateProposalForSave,
+} from "@/lib/schedules/proposal";
+import { persistPersonalProposal } from "@/lib/schedules/proposal-persistence";
 import { MAX_GROUP_NAME_LENGTH, validateGroupName } from "@/lib/groups";
 import { LogoutButton } from "@/components/common/logout-button";
 import { ThemeToggle } from "@/components/common/theme-toggle";
@@ -62,7 +79,6 @@ import {
   getGroupInvite,
   insertGroup,
   insertGroupEvent,
-  insertGroupEvents,
   insertGroupOwnerMembership,
   joinGroupByInvite,
   loadGroupBusy,
@@ -74,6 +90,7 @@ import {
   setGroupBusySharing,
   upsertGroupMemberColor,
 } from "@/lib/groups/repository";
+import { persistGroupProposal } from "@/lib/groups/proposal-persistence";
 import {
   chatStorageKey,
   fixedStorageKey,
@@ -92,14 +109,13 @@ import {
   deleteUserEvents,
   insertCategory,
   insertUserEvent,
-  insertUserEvents,
   loadCategories,
   loadUserEvents,
   moveEventsToCategory,
   replaceConflictingUserEvent,
+  rescheduleAndSaveUserEvents,
   updateCategory,
   updateUserEvent,
-  updateUserEventTimes,
 } from "@/lib/schedules/repository";
 import {
   formatTime,
@@ -113,11 +129,9 @@ import type {
   ButlerRequest,
   Category,
   GroupInfo,
-  LongRepeatSeries,
   PendingReschedule,
   PendingSlotConflict,
   Proposal,
-  RescheduleMove,
   ScheduleItem,
 } from "@/lib/schedules/types";
 
@@ -801,48 +815,18 @@ export default function Home() {
   function memberName(id?: string) {
     return activeGroup?.members.find((member) => member.id === id)?.name ?? t("members.fallback");
   }
-  function getGroupBusyRanges(date: string, group = activeGroup): TimeRange[][] {
-    if (!group) return [];
-
-    // 自己的私人行程永遠只供自己排程使用；其他成員只有在開啟分享後
-    // 才會由 app_group_busy RPC 回傳，且前端只會拿到遮罩後的時間。
-    const participatingMemberIds = new Set<string>([currentUserId]);
-    for (const item of otherBusy) {
-      if (item.date === date && item.groupId === group.id && item.ownerId) {
-        participatingMemberIds.add(item.ownerId);
-      }
-    }
-
-    const groupEventRanges = calendarItems
-      .filter((item) => item.date === date && item.group && item.groupId === group.id)
-      .map(({ start, end }) => ({ start, end }));
-
-    return [...participatingMemberIds].map((memberId) => {
-      const personalRanges = memberId === currentUserId
-        ? userItems
-            .filter((item) => item.date === date && !item.group && !item.masked)
-            .map(({ start, end }) => ({ start, end }))
-        : otherBusy
-            .filter((item) => item.date === date && item.groupId === group.id && item.ownerId === memberId)
-            .map(({ start, end }) => ({ start, end }));
-
-      return [...groupEventRanges, ...personalRanges];
-    });
+  function getGroupBusyRanges(date: string, group = activeGroup) {
+    return calculateGroupBusyRanges(date, group, currentUserId, otherBusy, calendarItems, userItems);
   }
   function hasProposalConflict(suggestion: Proposal) {
-    if (isPastSchedule(suggestion.date, suggestion.start)) return true;
-    const existingRanges = suggestion.group
-      ? getGroupBusyRanges(
-        suggestion.date,
-        groups.find((group) => group.id === suggestion.groupId),
-      )
-      : [calendarItems
-        .filter((item) => item.date === suggestion.date && !item.masked)
-        .map(({ start, end }) => ({ start, end }))];
-    return existingRanges.some((ranges) => hasTimeConflict(
-      { start: suggestion.start, end: suggestion.end },
-      ranges,
-    ));
+    return calculateProposalConflict(suggestion, {
+      now: new Date(),
+      groups,
+      currentUserId,
+      otherBusy,
+      calendarItems,
+      userItems,
+    });
   }
   const groupBusyRangesByDay = weekDates.map((date) => getGroupBusyRanges(getDateKey(date)));
   const visibleItems = calendarItems.filter((item) => {
@@ -1161,7 +1145,7 @@ export default function Home() {
       setPendingSlotConflict(null);
       setReplacementTarget(null);
       setLastRequest({ text: userText, rejected: [] });
-      setProposal(toProposals(output.proposals));
+      setProposal(mapButlerProposals(output.proposals, { mode, categories, activeGroup }));
     }
   }
 
@@ -1222,21 +1206,19 @@ export default function Home() {
     const chapterCount = isCount ? Number(rawChapters) : undefined;
     if (!chapterCount && topics.length === 0) { showToast(t("x.needChapters")); return; }
 
-    const isGroupMode = mode === "group";
     const mcpServer = createRiriMcpServer();
     const mcpClient = new McpClient(
-      new InProcessMcpTransport(mcpServer, () => ({
-        now: new Date(),
-        viewDateKeys: weekDates.map(getDateKey),
-        categoryNames: categories.map((item) => item.name),
-        events: userItems,
-        busyFor: (dateKey) => (
-          isGroupMode
-            ? getGroupBusyRanges(dateKey, activeGroup)
-            : [calendarItems
-              .filter((item) => item.date === dateKey && !item.masked)
-              .map(({ start, end }) => ({ start, end }))]
-        ),
+      new InProcessMcpTransport(mcpServer, buildButlerContext({
+        weekDates,
+        categories,
+        userItems,
+        calendarItems,
+        otherBusy,
+        mode,
+        activeGroup,
+        currentUserId,
+        lockedIds,
+        fixedIds,
       })),
     );
 
@@ -1262,14 +1244,14 @@ export default function Home() {
     setPendingSlotConflict(null);
     setReplacementTarget(null);
     setMessages((current) => [...current, summaryText, `${result.content[0]?.text ?? ""} ${t("x.studyConfirmHint")}`]);
-    setProposal(toProposals(sessions.map((s) => ({
+    setProposal(mapButlerProposals(sessions.map((s) => ({
       title: s.title,
       category: s.category,
       date: s.dateKey,
       start: s.start,
       end: s.end,
       locked: true,
-    }))));
+    })), { mode, categories, activeGroup }));
   }
 
   async function submitQuickScheduleForm(event: FormEvent<HTMLFormElement>) {
@@ -1305,42 +1287,24 @@ export default function Home() {
     }
 
     try {
-      const studySessions: StudySession[] = userItems
-        .filter((item) => lockedIds.includes(item.id) && !fixedIds.includes(item.id) && !item.group && !item.masked)
-        .map((item) => ({
-          id: item.id,
-          title: item.title,
-          category: "學習",
-          dateKey: item.date,
-          start: item.start,
-          end: item.end,
-          locked: true,
-        }));
-      const fixedBusyFor = (dateKey: string) => (
-        isGroupMode
-          ? getGroupBusyRanges(dateKey, activeGroup)
-          : [calendarItems
-            .filter((item) => item.date === dateKey && !item.masked && (item.group || lockedIds.includes(item.id)))
-            .map(({ start, end }) => ({ start, end }))]
-      );
-
       const mcpServer = createRiriMcpServer();
       const mcpClient = new McpClient(
-        new InProcessMcpTransport(mcpServer, () => ({
-          now: new Date(),
-          viewDateKeys: weekDates.map(getDateKey),
-          categoryNames: categories.map((item) => item.name),
-          events: userItems.map((item) => ({ ...item, locked: lockedIds.includes(item.id) })),
-          studySessions,
-          fixedBusyFor,
-          busyFor: (dateKey) => (
-            isGroupMode
-              ? getGroupBusyRanges(dateKey, activeGroup)
-              : [calendarItems
-                .filter((item) => item.date === dateKey && !item.masked)
-                .map(({ start, end }) => ({ start, end }))]
-          ),
-          defaultTitle: isGroupMode && isGroupScheduleShortcut(text) ? "小組會議" : undefined,
+        new InProcessMcpTransport(mcpServer, buildButlerContext({
+          weekDates,
+          categories,
+          userItems,
+          calendarItems,
+          otherBusy,
+          mode,
+          activeGroup,
+          currentUserId,
+          lockedIds,
+          fixedIds,
+          text,
+          includeLockedEvents: true,
+          includeStudySessions: true,
+          includeFixedBusyFor: true,
+          includeDefaultTitle: true,
         })),
       );
 
@@ -1360,9 +1324,20 @@ export default function Home() {
         (record) => record.toolName === "schedule_tasks" && record.isError,
       );
       if (schedulingFailed) {
-        const preferredResult = buildPreferredPlan(text);
+        const preferredResult = createPreferredPlan(text, {
+          weekDates,
+          categories,
+          calendarItems,
+          userItems,
+          otherBusy,
+          activeGroup,
+          currentUserId,
+          mode,
+          lockedIds,
+          now: new Date(),
+        });
         if (preferredResult.success) {
-          const preferred = toProposals(preferredResult.proposals);
+          const preferred = mapButlerProposals(preferredResult.proposals, { mode, categories, activeGroup });
           const conflicts = getSchedulingConflicts(preferred);
           if (conflicts.length > 0) {
             const alternatives = getNearTermAlternatives(preferred);
@@ -1410,66 +1385,29 @@ export default function Home() {
     await submitPromptText(draft);
   }
 
-  function buildPlan(text: string, rejected: ButlerRequest["rejected"]) {
-    const isGroupMode = mode === "group";
-    const fixedBusyFor = (dateKey: string) => {
-      if (isGroupMode) return getGroupBusyRanges(dateKey, activeGroup);
-      return [calendarItems
-        .filter((item) => item.date === dateKey && !item.masked && (item.group || lockedIds.includes(item.id)))
-        .map(({ start, end }) => ({ start, end }))];
+  function getButlerPlanningInput() {
+    return {
+      weekDates,
+      categories,
+      calendarItems,
+      userItems,
+      otherBusy,
+      activeGroup,
+      currentUserId,
+      mode,
+      lockedIds,
+      now: new Date(),
     };
-    return planFromMessage(text, {
-      viewDateKeys: weekDates.map(getDateKey),
-      busyFor: (dateKey) => {
-        const skipped = rejected.filter((item) => item.date === dateKey);
-        const members = isGroupMode
-          ? getGroupBusyRanges(dateKey, activeGroup)
-          : [calendarItems
-            .filter((item) => item.date === dateKey && !item.masked)
-            .map(({ start, end }) => ({ start, end }))];
-        return (members.length ? members : [[]]).map((ranges) => [...ranges, ...skipped]);
-      },
-      fixedBusyFor: (dateKey) => {
-        const skipped = rejected.filter((item) => item.date === dateKey);
-        const members = fixedBusyFor(dateKey);
-        return (members.length ? members : [[]]).map((ranges) => [...ranges, ...skipped]);
-      },
-      categoryNames: categories.map((item) => item.name),
-      defaultTitle: isGroupMode && isGroupScheduleShortcut(text) ? "小組會議" : undefined,
-    });
-  }
-
-  function buildPreferredPlan(text: string) {
-    const isGroupMode = mode === "group";
-    return planFromMessage(text, {
-      viewDateKeys: weekDates.map(getDateKey),
-      busyFor: () => [[]],
-      fixedBusyFor: () => [[]],
-      categoryNames: categories.map((item) => item.name),
-      defaultTitle: isGroupMode && isGroupScheduleShortcut(text) ? "小組會議" : undefined,
-    });
-  }
-
-  function toProposals(items: { title: string; category: string; date: string; start: number; end: number; repeatSeriesId?: string; locked?: boolean; fixed?: boolean }[]): Proposal[] {
-    const isGroupMode = mode === "group";
-    return items.map((item) => ({
-      ...item,
-      category: isGroupMode ? "小組行程"
-        : categories.some((entry) => entry.name === item.category) ? item.category : categories[0]?.name ?? item.category,
-      group: isGroupMode,
-      groupId: isGroupMode ? activeGroup?.id : undefined,
-      locked: item.locked,
-    }));
   }
 
   function suggestAnother() {
     if (!proposal || !lastRequest) return;
     const rejected = [...lastRequest.rejected, ...proposal.map(({ date, start, end }) => ({ date, start, end }))];
-    const result = buildPlan(lastRequest.text, rejected);
+    const result = createPlan(lastRequest.text, rejected, getButlerPlanningInput());
     if (!result.success) { showToast(t("toast.noOtherSlots")); return; }
     setReplacementTarget(null);
     setLastRequest({ ...lastRequest, rejected });
-    setProposal(toProposals(result.proposals));
+    setProposal(mapButlerProposals(result.proposals, { mode, categories, activeGroup }));
   }
 
   function updateProposal(index: number, change: Partial<Proposal>) {
@@ -1486,40 +1424,7 @@ export default function Home() {
   }
 
   function getLongRepeatSeries(items: Proposal[]) {
-    const candidates = new Map<string, { indices: number[]; items: Proposal[] }>();
-    items.forEach((item, index) => {
-      if (!item.repeatSeriesId) return;
-      const current = candidates.get(item.repeatSeriesId) ?? { indices: [], items: [] };
-      current.indices.push(index);
-      current.items.push(item);
-      candidates.set(item.repeatSeriesId, current);
-    });
-
-    const groups = new Map<string, LongRepeatSeries>();
-    for (const [id, candidate] of candidates) {
-      const ordered = candidate.items
-        .map((item, index) => ({ item, index: candidate.indices[index] }))
-        .sort((left, right) => left.item.date.localeCompare(right.item.date));
-      const firstDate = parseDateKey(ordered[0].item.date);
-      const consecutive = ordered.every(({ item }, index) => {
-        const expected = new Date(firstDate);
-        expected.setDate(expected.getDate() + index);
-        return getDateKey(expected) === item.date;
-      });
-      const sameSchedule = ordered.every(({ item }) => (
-        item.title === ordered[0].item.title
-        && item.category === ordered[0].item.category
-        && item.start === ordered[0].item.start
-        && item.end === ordered[0].item.end
-      ));
-      if (!consecutive || !sameSchedule) continue;
-      groups.set(id, {
-        id,
-        indices: ordered.map(({ index }) => index),
-        items: ordered.map(({ item }) => item),
-      });
-    }
-    return groups;
+    return calculateLongRepeatSeries(items);
   }
 
   function updateRepeatSeriesDates(
@@ -1528,117 +1433,33 @@ export default function Home() {
     endDate: string,
     changedBound: "start" | "end",
   ) {
-    if (!startDate || !endDate) return;
-    const normalizedStart = startDate > endDate && changedBound === "end" ? endDate : startDate;
-    const normalizedEnd = endDate < startDate && changedBound === "start" ? startDate : endDate;
-    const dates: string[] = [];
-    for (let date = parseDateKey(normalizedStart); getDateKey(date) <= normalizedEnd; date.setDate(date.getDate() + 1)) {
-      dates.push(getDateKey(date));
-      if (dates.length > 365) {
-        showToast(t("x.repeatLimit"));
-        return;
-      }
+    const result = calculateRepeatSeriesDates(proposal, seriesId, startDate, endDate, changedBound);
+    if (result.kind === "repeat-limit") {
+      showToast(t("x.repeatLimit"));
+      return;
     }
-    setProposal((current) => {
-      if (!current) return null;
-      const base = current.find((item) => item.repeatSeriesId === seriesId);
-      if (!base) return current;
-      const updated = dates.map((date) => ({ ...base, date }));
-      return [...current.filter((item) => item.repeatSeriesId !== seriesId), ...updated]
-        .sort((left, right) => left.date.localeCompare(right.date) || left.start - right.start);
-    });
-  }
-
-  function getProposalSignature(items: Proposal[]) {
-    return JSON.stringify(items.map((item) => ({
-      title: item.title,
-      category: item.category,
-      date: item.date,
-      start: item.start,
-      end: item.end,
-      groupId: item.groupId,
-    })));
+    if (result.kind === "updated") setProposal(result.proposals);
   }
 
   function getConflictingItems(items: Proposal[]) {
-    const conflicts = new Map<string, ScheduleItem>();
-    for (const suggestion of items) {
-      for (const item of calendarItems) {
-        if (item.date === suggestion.date && !item.masked
-          && hasTimeConflict(suggestion, [{ start: item.start, end: item.end }])) {
-          conflicts.set(item.id, item);
-        }
-      }
-    }
-    return [...conflicts.values()];
+    return calculateConflictingItems(items, calendarItems);
   }
 
   function getSchedulingConflicts(items: Proposal[]) {
-    if (mode === "personal") return getConflictingItems(items);
-    const conflicts = new Map<string, ScheduleItem>();
-    for (const suggestion of items) {
-      for (const item of calendarItems) {
-        const relevant = item.masked
-          ? item.groupId === activeGroup?.id
-          : item.group && item.groupId === activeGroup?.id;
-        if (relevant && item.date === suggestion.date
-          && hasTimeConflict(suggestion, [{ start: item.start, end: item.end }])) {
-          conflicts.set(item.id, item);
-        }
-      }
-    }
-    return [...conflicts.values()];
+    return calculateSchedulingConflicts(items, mode, calendarItems, activeGroup?.id ?? null);
   }
 
   function getNearTermAlternatives(preferred: Proposal[]) {
-    const alternatives: { proposalIndex: number; proposal: Proposal }[] = [];
-    const now = new Date();
-    const nowHour = now.getHours() + now.getMinutes() / 60;
-    for (let proposalIndex = 0; proposalIndex < preferred.length; proposalIndex += 1) {
-      const item = preferred[proposalIndex];
-      if (getSchedulingConflicts([item]).length === 0) continue;
-      const duration = item.end - item.start;
-      for (let offset = 0; offset < 2; offset += 1) {
-        const date = new Date(parseDateKey(todayKey));
-        date.setDate(date.getDate() + offset);
-        const dateKey = getDateKey(date);
-        const busy = mode === "group"
-          ? getGroupBusyRanges(dateKey, activeGroup).flat()
-          : calendarItems
-            .filter((entry) => entry.date === dateKey && !entry.masked)
-            .map(({ start, end }) => ({ start, end }));
-        const otherProposals = preferred
-          .filter((_, index) => index !== proposalIndex)
-          .filter((entry) => entry.date === dateKey)
-          .map(({ start, end }) => ({ start, end }));
-        const occupied = [...busy, ...otherProposals];
-        const dayStart = dateKey === todayKey ? Math.max(DAY_START, nowHour) : DAY_START;
-        const windows = [
-          { start: Math.max(8, dayStart), end: 24 },
-          { start: dayStart, end: 24 },
-        ];
-        let slots: TimeRange[] = [];
-        for (const window of windows) {
-          slots = findAvailableRanges(occupied, window, duration)
-            .map((slot) => {
-              const start = Math.ceil(slot.start * 2) / 2;
-              return { start, end: start + duration, availableUntil: slot.end };
-            })
-            .filter((slot) => slot.end <= slot.availableUntil
-              && slot.end <= 24
-              && slot.end <= window.end
-              && !isPastSchedule(dateKey, slot.start));
-          if (slots.length > 0) break;
-        }
-        for (const slot of slots.slice(0, 3)) {
-          alternatives.push({
-            proposalIndex,
-            proposal: { ...item, date: dateKey, start: slot.start, end: slot.end },
-          });
-        }
-      }
-    }
-    return alternatives;
+    return calculateNearTermAlternatives(preferred, {
+      now: new Date(),
+      todayKey,
+      mode,
+      activeGroup,
+      currentUserId,
+      userItems,
+      otherBusy,
+      calendarItems,
+    });
   }
 
   function chooseConflictAlternative(alternative: PendingSlotConflict["alternatives"][number]) {
@@ -1674,57 +1495,6 @@ export default function Home() {
     setReplacementTarget(pendingSlotConflict.conflicts[0]);
     setPendingSlotConflict(null);
     setProposal(pendingSlotConflict.preferred);
-  }
-
-  function findRescheduleMoves(items: Proposal[], conflicts: ScheduleItem[]): RescheduleMove[] | null {
-    const conflictIds = new Set(conflicts.map((item) => item.id));
-    const deadline = items.reduce((latest, item) => item.date > latest ? item.date : latest, todayKey);
-    const deadlineDate = parseDateKey(deadline);
-    const dates: string[] = [];
-    for (let date = parseDateKey(todayKey); date <= deadlineDate; date.setDate(date.getDate() + 1)) {
-      dates.push(getDateKey(date));
-    }
-    const priority = (item: ScheduleItem) => {
-      const category = resolveSchedulingCategory(`${item.category} ${item.title}`);
-      return category === "學習" ? 3 : category === "工作" ? 2 : 1;
-    };
-    const orderedConflicts = [...conflicts].sort((left, right) => (
-      priority(right) - priority(left) || left.date.localeCompare(right.date) || left.start - right.start
-    ));
-    const movements: RescheduleMove[] = [];
-    const proposalRanges = new Map<string, TimeRange[]>();
-    for (const item of items) {
-      proposalRanges.set(item.date, [
-        ...(proposalRanges.get(item.date) ?? []),
-        { start: item.start, end: item.end },
-      ]);
-    }
-
-    for (const item of orderedConflicts) {
-      const duration = item.end - item.start;
-      let movement: RescheduleMove | undefined;
-      for (const date of dates) {
-        const busy = calendarItems
-          .filter((entry) => entry.date === date && !entry.masked && !conflictIds.has(entry.id))
-          .map(({ start, end }) => ({ start, end }));
-        const alreadyMoved = movements
-          .filter((entry) => entry.date === date)
-          .map(({ start, end }) => ({ start, end }));
-        const dayStart = date === todayKey
-          ? Math.max(DAY_START, new Date().getHours() + new Date().getMinutes() / 60)
-          : DAY_START;
-        const occupied = [...busy, ...(proposalRanges.get(date) ?? []), ...alreadyMoved];
-        const slot = findAvailableRanges(occupied, { start: Math.max(8, dayStart), end: 24 }, duration)[0]
-          ?? findAvailableRanges(occupied, { start: dayStart, end: 24 }, duration)[0];
-        if (slot) {
-          movement = { item, date, start: slot.start, end: slot.start + duration };
-          break;
-        }
-      }
-      if (!movement) return null;
-      movements.push(movement);
-    }
-    return movements;
   }
 
   async function replaceConflictingEvent(target: ScheduleItem, item: Proposal, signature: string) {
@@ -1771,73 +1541,60 @@ export default function Home() {
 
   async function confirmProposal() {
     if (!proposal || proposal.length === 0) return;
-    const signature = getProposalSignature(proposal);
-    if (confirmedProposalSignatures.current.has(signature)) {
+    const validation = validateProposalForSave({
+      proposal,
+      confirmedSignatures: confirmedProposalSignatures.current,
+      replacementTarget,
+      calendarItems,
+      mode,
+      activeGroupId,
+      currentUserId,
+      groups,
+      userItems,
+      otherBusy,
+      lockedIds,
+      todayKey,
+      now: new Date(),
+      dayStart: DAY_START,
+    });
+    if (validation.kind === "already-confirmed") {
       setProposal(null);
       setReplacementTarget(null);
       return;
     }
-
-    if (proposal.some((item) => !item.date || !isValidTimeRange(item) || item.start < DAY_START || item.end > 24)) {
+    if (validation.kind === "invalid-time") {
       showToast(t("toast.checkTime"));
       return;
     }
-    if (proposal.some((item) => isPastSchedule(item.date, item.start))) {
+    if (validation.kind === "past-time") {
       showToast(t("toast.noPast"));
       return;
     }
-    if (replacementTarget) {
-      const conflicts = getConflictingItems(proposal);
-      if (proposal.length === 1 && conflicts.length === 1 && conflicts[0].id === replacementTarget.id) {
-        if (replacementTarget.group || replacementTarget.masked) {
-          showToast(t("toast.conflict"));
-          return;
-        }
-        await replaceConflictingEvent(replacementTarget, proposal[0], signature);
-        return;
-      }
-      if (conflicts.length > 0) {
-        showToast(t("toast.conflict"));
-        return;
-      }
-    }
-    const hasConflict = proposal.some((item, index) => hasProposalConflict(item)
-      || proposal.slice(index + 1).some((other) => other.date === item.date && hasTimeConflict(item, [other])));
-    if (hasConflict) {
-      const conflicts = getConflictingItems(proposal);
-      if (proposal.some((item) => item.group)
-        || !proposal.some((item) => item.locked)
-        || conflicts.length === 0
-        || conflicts.some((item) => item.group || lockedIds.includes(item.id))) {
-        showToast(t("toast.conflict"));
-        return;
-      }
-      const movements = findRescheduleMoves(proposal, conflicts);
-      if (!movements) {
-        const deadline = proposal.reduce((latest, item) => item.date > latest ? item.date : latest, todayKey);
-        const days = Math.max(0, Math.round(
-          (parseDateKey(deadline).getTime() - parseDateKey(todayKey).getTime()) / 86_400_000,
-        ));
-        showToast(t("x.rescheduleNoRoom", {
-          days,
-          titles: conflicts.map((item) => item.title).join(t("list.sep")),
-        }));
-        return;
-      }
-      setPendingReschedule({ movements, signature });
+    if (validation.kind === "replace-conflict") {
+      await replaceConflictingEvent(validation.target, validation.proposal, validation.signature);
       return;
     }
+    if (validation.kind === "conflict") {
+      showToast(t("toast.conflict"));
+      return;
+    }
+    if (validation.kind === "needs-reschedule") {
+      setPendingReschedule({ movements: validation.movements, signature: validation.signature });
+      return;
+    }
+    if (validation.kind === "reschedule-unavailable") {
+      showToast(t("x.rescheduleNoRoom", {
+        days: validation.days,
+        titles: validation.conflicts.map((item) => item.title).join(t("list.sep")),
+      }));
+      return;
+    }
+    const signature = validation.signature;
     setPendingReschedule(null);
     const { data: authData } = await supabase.auth.getUser();
     if (!authData.user) { showToast(t("toast.loginToSaveAi")); return; }
     if (proposal.some((item) => item.group)) {
-      const groupRows = proposal.map((item) => ({
-        group_id: item.groupId,
-        title: item.title,
-        start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
-        end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
-      }));
-      const { data: savedGroupRows, error: groupSaveError } = await insertGroupEvents(supabase, groupRows);
+      const { data: savedGroupRows, error: groupSaveError } = await persistGroupProposal(supabase, { proposal });
       if (groupSaveError || !savedGroupRows || savedGroupRows.length !== proposal.length) {
         showToast(t("toast.groupPlanFail", { msg: groupSaveError?.message ?? t("common.countMismatch") }));
         return;
@@ -1854,18 +1611,11 @@ export default function Home() {
       showToast(t("toast.groupPlanSaved"));
       return;
     }
-    const rows = proposal.map((item) => {
-      const category = categories.find((entry) => entry.name === item.category) ?? categories[0];
-      return {
-        owner_id: authData.user!.id,
-        category_id: category?.id ?? null,
-        title: item.title,
-        start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
-        end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
-        is_group_public: false,
-      };
+    const { data: savedRows, error } = await persistPersonalProposal(supabase, {
+      proposal,
+      categories,
+      userId: authData.user.id,
     });
-    const { data: savedRows, error } = await insertUserEvents(supabase, rows);
     if (error || !savedRows || savedRows.length !== proposal.length) {
       showToast(t("toast.aiPlanFail", { msg: error?.message ?? t("common.countMismatch") }));
       return;
@@ -1918,61 +1668,22 @@ export default function Home() {
     const { data: authData } = await supabase.auth.getUser();
     if (!authData.user) { showToast(t("toast.loginToSaveAi")); return; }
 
-    const changed: RescheduleMove[] = [];
-    for (const movement of pendingReschedule.movements) {
-      const { data, error } = await updateUserEventTimes(
-        supabase,
-        movement.item.id,
-        new Date(`${movement.date}T${formatTime(movement.start)}:00`).toISOString(),
-        new Date(`${movement.date}T${formatTime(movement.end)}:00`).toISOString(),
-      );
-      if (error || !data?.length) {
-        let rollbackFailed = false;
-        for (const previous of [...changed].reverse()) {
-          const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
-            supabase,
-            previous.item.id,
-            new Date(`${previous.item.date}T${formatTime(previous.item.start)}:00`).toISOString(),
-            new Date(`${previous.item.date}T${formatTime(previous.item.end)}:00`).toISOString(),
-          );
-          rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
-        }
-        showToast(t("x.rescheduleFail", {
-          msg: rollbackFailed ? t("x.rescheduleRollbackFail") : error?.message ?? t("common.noEditPerm"),
-        }));
-        return;
-      }
-      changed.push(movement);
-    }
-
-    const rows = proposal.map((item) => {
-      const category = categories.find((entry) => entry.name === item.category) ?? categories[0];
-      return {
-        owner_id: authData.user!.id,
-        category_id: category?.id ?? null,
-        title: item.title,
-        start_at: new Date(`${item.date}T${formatTime(item.start)}:00`).toISOString(),
-        end_at: new Date(`${item.date}T${formatTime(item.end)}:00`).toISOString(),
-        is_group_public: false,
-      };
+    const result = await rescheduleAndSaveUserEvents(supabase, {
+      movements: pendingReschedule.movements,
+      proposal,
+      categories,
+      userId: authData.user.id,
     });
-    const { data: savedRows, error } = await insertUserEvents(supabase, rows);
-    if (error || !savedRows || savedRows.length !== proposal.length) {
-      let rollbackFailed = false;
-      for (const movement of [...changed].reverse()) {
-        const { data: rollbackData, error: rollbackError } = await updateUserEventTimes(
-          supabase,
-          movement.item.id,
-          new Date(`${movement.item.date}T${formatTime(movement.item.start)}:00`).toISOString(),
-          new Date(`${movement.item.date}T${formatTime(movement.item.end)}:00`).toISOString(),
-        );
-        rollbackFailed ||= Boolean(rollbackError) || !rollbackData?.length;
-      }
-      showToast(t("x.rescheduleFail", {
-        msg: rollbackFailed ? t("x.rescheduleRollbackFail") : error?.message ?? t("common.countMismatch"),
-      }));
+    if (result.kind !== "success") {
+      const message = result.rollbackFailed
+        ? t("x.rescheduleRollbackFail")
+        : result.kind === "update-failed"
+          ? result.error?.message ?? t("common.noEditPerm")
+          : result.error?.message ?? t("common.countMismatch");
+      showToast(t("x.rescheduleFail", { msg: message }));
       return;
     }
+    const savedRows = result.data;
 
     confirmedProposalSignatures.current.add(signature);
     const newlyLockedIds = savedRows
