@@ -13,7 +13,6 @@ import {
   type TranslationKey,
 } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
-import { isGroupScheduleShortcut } from "@/lib/ai-scheduling";
 import { createRiriMcpServer } from "@/lib/mcp/tools";
 import { InProcessMcpTransport, McpClient } from "@/lib/mcp/client";
 import type { McpExecutionRecord } from "@/lib/mcp/types";
@@ -34,7 +33,13 @@ import {
   type SavedAiPersona,
 } from "@/lib/ai-persona";
 import { type PlanMode, type StudySession } from "@/lib/study-plan";
-import { PERIOD_GUIDE, planFromMessage } from "@/lib/ai-butler";
+import { PERIOD_GUIDE } from "@/lib/ai-butler";
+import {
+  buildButlerContext,
+  buildPlan as createPlan,
+  buildPreferredPlan as createPreferredPlan,
+  toProposals as mapButlerProposals,
+} from "@/lib/schedules/butler-context";
 import { buildInviteLink, clearPendingInvite, getPendingInvite } from "@/lib/invite";
 import { hasTimeConflict, isPastSchedule, isValidTimeRange } from "@/lib/schedules";
 import {
@@ -1140,7 +1145,7 @@ export default function Home() {
       setPendingSlotConflict(null);
       setReplacementTarget(null);
       setLastRequest({ text: userText, rejected: [] });
-      setProposal(toProposals(output.proposals));
+      setProposal(mapButlerProposals(output.proposals, { mode, categories, activeGroup }));
     }
   }
 
@@ -1201,21 +1206,19 @@ export default function Home() {
     const chapterCount = isCount ? Number(rawChapters) : undefined;
     if (!chapterCount && topics.length === 0) { showToast(t("x.needChapters")); return; }
 
-    const isGroupMode = mode === "group";
     const mcpServer = createRiriMcpServer();
     const mcpClient = new McpClient(
-      new InProcessMcpTransport(mcpServer, () => ({
-        now: new Date(),
-        viewDateKeys: weekDates.map(getDateKey),
-        categoryNames: categories.map((item) => item.name),
-        events: userItems,
-        busyFor: (dateKey) => (
-          isGroupMode
-            ? getGroupBusyRanges(dateKey, activeGroup)
-            : [calendarItems
-              .filter((item) => item.date === dateKey && !item.masked)
-              .map(({ start, end }) => ({ start, end }))]
-        ),
+      new InProcessMcpTransport(mcpServer, buildButlerContext({
+        weekDates,
+        categories,
+        userItems,
+        calendarItems,
+        otherBusy,
+        mode,
+        activeGroup,
+        currentUserId,
+        lockedIds,
+        fixedIds,
       })),
     );
 
@@ -1241,14 +1244,14 @@ export default function Home() {
     setPendingSlotConflict(null);
     setReplacementTarget(null);
     setMessages((current) => [...current, summaryText, `${result.content[0]?.text ?? ""} ${t("x.studyConfirmHint")}`]);
-    setProposal(toProposals(sessions.map((s) => ({
+    setProposal(mapButlerProposals(sessions.map((s) => ({
       title: s.title,
       category: s.category,
       date: s.dateKey,
       start: s.start,
       end: s.end,
       locked: true,
-    }))));
+    })), { mode, categories, activeGroup }));
   }
 
   async function submitQuickScheduleForm(event: FormEvent<HTMLFormElement>) {
@@ -1284,42 +1287,24 @@ export default function Home() {
     }
 
     try {
-      const studySessions: StudySession[] = userItems
-        .filter((item) => lockedIds.includes(item.id) && !fixedIds.includes(item.id) && !item.group && !item.masked)
-        .map((item) => ({
-          id: item.id,
-          title: item.title,
-          category: "學習",
-          dateKey: item.date,
-          start: item.start,
-          end: item.end,
-          locked: true,
-        }));
-      const fixedBusyFor = (dateKey: string) => (
-        isGroupMode
-          ? getGroupBusyRanges(dateKey, activeGroup)
-          : [calendarItems
-            .filter((item) => item.date === dateKey && !item.masked && (item.group || lockedIds.includes(item.id)))
-            .map(({ start, end }) => ({ start, end }))]
-      );
-
       const mcpServer = createRiriMcpServer();
       const mcpClient = new McpClient(
-        new InProcessMcpTransport(mcpServer, () => ({
-          now: new Date(),
-          viewDateKeys: weekDates.map(getDateKey),
-          categoryNames: categories.map((item) => item.name),
-          events: userItems.map((item) => ({ ...item, locked: lockedIds.includes(item.id) })),
-          studySessions,
-          fixedBusyFor,
-          busyFor: (dateKey) => (
-            isGroupMode
-              ? getGroupBusyRanges(dateKey, activeGroup)
-              : [calendarItems
-                .filter((item) => item.date === dateKey && !item.masked)
-                .map(({ start, end }) => ({ start, end }))]
-          ),
-          defaultTitle: isGroupMode && isGroupScheduleShortcut(text) ? "小組會議" : undefined,
+        new InProcessMcpTransport(mcpServer, buildButlerContext({
+          weekDates,
+          categories,
+          userItems,
+          calendarItems,
+          otherBusy,
+          mode,
+          activeGroup,
+          currentUserId,
+          lockedIds,
+          fixedIds,
+          text,
+          includeLockedEvents: true,
+          includeStudySessions: true,
+          includeFixedBusyFor: true,
+          includeDefaultTitle: true,
         })),
       );
 
@@ -1339,9 +1324,20 @@ export default function Home() {
         (record) => record.toolName === "schedule_tasks" && record.isError,
       );
       if (schedulingFailed) {
-        const preferredResult = buildPreferredPlan(text);
+        const preferredResult = createPreferredPlan(text, {
+          weekDates,
+          categories,
+          calendarItems,
+          userItems,
+          otherBusy,
+          activeGroup,
+          currentUserId,
+          mode,
+          lockedIds,
+          now: new Date(),
+        });
         if (preferredResult.success) {
-          const preferred = toProposals(preferredResult.proposals);
+          const preferred = mapButlerProposals(preferredResult.proposals, { mode, categories, activeGroup });
           const conflicts = getSchedulingConflicts(preferred);
           if (conflicts.length > 0) {
             const alternatives = getNearTermAlternatives(preferred);
@@ -1389,66 +1385,29 @@ export default function Home() {
     await submitPromptText(draft);
   }
 
-  function buildPlan(text: string, rejected: ButlerRequest["rejected"]) {
-    const isGroupMode = mode === "group";
-    const fixedBusyFor = (dateKey: string) => {
-      if (isGroupMode) return getGroupBusyRanges(dateKey, activeGroup);
-      return [calendarItems
-        .filter((item) => item.date === dateKey && !item.masked && (item.group || lockedIds.includes(item.id)))
-        .map(({ start, end }) => ({ start, end }))];
+  function getButlerPlanningInput() {
+    return {
+      weekDates,
+      categories,
+      calendarItems,
+      userItems,
+      otherBusy,
+      activeGroup,
+      currentUserId,
+      mode,
+      lockedIds,
+      now: new Date(),
     };
-    return planFromMessage(text, {
-      viewDateKeys: weekDates.map(getDateKey),
-      busyFor: (dateKey) => {
-        const skipped = rejected.filter((item) => item.date === dateKey);
-        const members = isGroupMode
-          ? getGroupBusyRanges(dateKey, activeGroup)
-          : [calendarItems
-            .filter((item) => item.date === dateKey && !item.masked)
-            .map(({ start, end }) => ({ start, end }))];
-        return (members.length ? members : [[]]).map((ranges) => [...ranges, ...skipped]);
-      },
-      fixedBusyFor: (dateKey) => {
-        const skipped = rejected.filter((item) => item.date === dateKey);
-        const members = fixedBusyFor(dateKey);
-        return (members.length ? members : [[]]).map((ranges) => [...ranges, ...skipped]);
-      },
-      categoryNames: categories.map((item) => item.name),
-      defaultTitle: isGroupMode && isGroupScheduleShortcut(text) ? "小組會議" : undefined,
-    });
-  }
-
-  function buildPreferredPlan(text: string) {
-    const isGroupMode = mode === "group";
-    return planFromMessage(text, {
-      viewDateKeys: weekDates.map(getDateKey),
-      busyFor: () => [[]],
-      fixedBusyFor: () => [[]],
-      categoryNames: categories.map((item) => item.name),
-      defaultTitle: isGroupMode && isGroupScheduleShortcut(text) ? "小組會議" : undefined,
-    });
-  }
-
-  function toProposals(items: { title: string; category: string; date: string; start: number; end: number; repeatSeriesId?: string; locked?: boolean; fixed?: boolean }[]): Proposal[] {
-    const isGroupMode = mode === "group";
-    return items.map((item) => ({
-      ...item,
-      category: isGroupMode ? "小組行程"
-        : categories.some((entry) => entry.name === item.category) ? item.category : categories[0]?.name ?? item.category,
-      group: isGroupMode,
-      groupId: isGroupMode ? activeGroup?.id : undefined,
-      locked: item.locked,
-    }));
   }
 
   function suggestAnother() {
     if (!proposal || !lastRequest) return;
     const rejected = [...lastRequest.rejected, ...proposal.map(({ date, start, end }) => ({ date, start, end }))];
-    const result = buildPlan(lastRequest.text, rejected);
+    const result = createPlan(lastRequest.text, rejected, getButlerPlanningInput());
     if (!result.success) { showToast(t("toast.noOtherSlots")); return; }
     setReplacementTarget(null);
     setLastRequest({ ...lastRequest, rejected });
-    setProposal(toProposals(result.proposals));
+    setProposal(mapButlerProposals(result.proposals, { mode, categories, activeGroup }));
   }
 
   function updateProposal(index: number, change: Partial<Proposal>) {
